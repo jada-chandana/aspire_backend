@@ -19,9 +19,8 @@ function groupItemsByOrder(rows) {
   }, {});
 }
 
-// 
+ 
 // PLACE ORDER
-// -----------------------------
 export const placeOrder = (req, res) => {
   try {
     //  AUTH DEBUG
@@ -210,9 +209,8 @@ export const getMyOrders = (req, res) => {
 
 
 
-// -----------------------------
+
 // GET ALL ORDERS
-// -----------------------------
 export const getAllOrders = (req, res) => {
   try {
     const phoneFilter = req.query.phone;
@@ -288,9 +286,8 @@ export const getAllOrders = (req, res) => {
 };
 
 
-// -----------------------------
+
 // GET ORDER BY ID
-// -----------------------------
 export const getOrderById = (req, res) => {
   try {
     const orderId = req.params.id;
@@ -336,9 +333,8 @@ export const getOrderById = (req, res) => {
   }
 };
 
-// -----------------------------
+
 // UPDATE FULL ORDER STATUS
-// -----------------------------
 export const updateOrderStatus = (req, res) => {
   try {
     const orderId = req.params.id;
@@ -366,9 +362,8 @@ export const updateOrderStatus = (req, res) => {
   }
 };
 
-// -----------------------------
+
 // UPDATE INDIVIDUAL ITEM STATUS
-// -----------------------------
 export const updateItemStatus = (req, res) => {
   try {
     const { orderId, itemId } = req.params;
