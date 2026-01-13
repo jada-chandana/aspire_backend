@@ -106,14 +106,25 @@ export const registerUser = (req, res) => {
 
 // --------------------  LOGIN --------------------
 export const loginUser = (req, res) => {
-  const { email, password } = req.body;
+  const { email, password, number } = req.body;
   console.log("🔐 Login Attempt:", email);
 
-  if (!email || !password) {
-    return res.status(400).json({ success: false, message: "Email and password required" });
+
+  if(!email && ! number) {
+    return res.status(400).json({success: false, message: "Please enter mobile number or email"});
   }
 
-  db.query(`SELECT * FROM customers WHERE email = ?`, [email], (err, results) => {
+  if (!password) {
+    return res.status(400).json({ success: false, message: "Password required" });
+  }
+
+  const query = email
+    ? `SELECT * FROM customers WHERE email = ?`
+    : `SELECT * FROM customers WHERE phone = ?`;
+
+    const value = email || number;
+
+  db.query(query, value, (err, results) => {
     if (err) {
       console.error("❌ Login error:", err);
       return res.status(500).json({ success: false, message: "Database error" });
@@ -175,6 +186,10 @@ export const updateUserProfile = (req, res) => {
   const userId = req.user?.id;
   const { fullName, email, phone } = req.body;
   const newProfileUrl = req.file?.location;
+
+  if(!fullName || !email || !phone){
+     return res.status(400).json({ success: false, message: "FullName, Email, Phone Number required" });
+  }
 
   console.log(" User ID from token:", userId);
   console.log(" Update Body:", req.body);
