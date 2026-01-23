@@ -25,8 +25,8 @@ export const createRazorpayOrder = async (req, res) => {
       amount,
     } = req.body;
 
-    // OG 1: WHAT FRONTEND SENT
-    console.log(" AMOUNT RECEIVED FROM FRONTEND:", amount, typeof amount);
+    // ✅ LOG 1: WHAT FRONTEND SENT
+    console.log("👉 AMOUNT RECEIVED FROM FRONTEND:", amount, typeof amount);
 
     if (!amount || !fullName || !phone || !address || !city || !pincode) {
       return res
@@ -51,9 +51,9 @@ export const createRazorpayOrder = async (req, res) => {
         const dbOrderId = result.insertId;
 
         try {
-          //  LOG 2: FINAL AMOUNT IN PAISE
+          // ✅ LOG 2: FINAL AMOUNT IN PAISE
           const finalAmount = Math.round(Number(amount) * 100);
-          console.log(" FINAL AMOUNT (PAISE):", finalAmount);
+          console.log("👉 FINAL AMOUNT (PAISE):", finalAmount);
 
           // 2. CREATE RAZORPAY ORDER
           const razorOrder = await razorpay.orders.create({
@@ -62,8 +62,8 @@ export const createRazorpayOrder = async (req, res) => {
             receipt: `rcpt_${dbOrderId}`,
           });
 
-          // LOG 3: RAZORPAY ORDER RESPONSE
-          console.log(" RAZORPAY ORDER:", razorOrder);
+          // ✅ LOG 3: RAZORPAY ORDER RESPONSE
+          console.log("👉 RAZORPAY ORDER:", razorOrder);
 
           // 3. SAVE RAZORPAY ORDER ID IN DB
           db.query(

@@ -1,29 +1,14 @@
 // controllers/orderController.js
 import db from "../db.js";
 
-// Helper: group items by orderId (unchanged)
-function groupItemsByOrder(rows) {
-  return rows.reduce((acc, r) => {
-    const oid = r.orderId;
-    if (!acc[oid]) acc[oid] = { items: [], order: null };
-    acc[oid].items.push({
-      id: r.id,
-      productId: r.productId,
-      productName: r.productName,
-      price: r.price,
-      quantity: r.quantity,
-      imageUrl: r.imageUrl,
-      itemStatus: r.itemStatus,   
-    });
-    return acc;
-  }, {});
-}
 
- 
+
+// -----------------------------
 // PLACE ORDER
+// -----------------------------
 export const placeOrder = (req, res) => {
   try {
-    //  AUTH DEBUG
+    // 🔍 AUTH DEBUG
     console.log("===== PLACE ORDER START =====");
     console.log("Authorization Header:", req.headers.authorization);
     console.log("Decoded User (req.user):", req.user);
@@ -45,7 +30,7 @@ export const placeOrder = (req, res) => {
       razorpayPaymentId = null,
     } = req.body;
 
-    //  BODY DEBUG
+    // 🔍 BODY DEBUG
     console.log("Order Request Body:", {
       fullName,
       phone,
@@ -66,13 +51,13 @@ export const placeOrder = (req, res) => {
       !Array.isArray(items) ||
       items.length === 0
     ) {
-      console.warn(" Validation failed: Missing required fields");
+      console.warn("❌ Validation failed: Missing required fields");
       return res
         .status(400)
         .json({ success: false, message: "Missing required fields" });
     }
 
-    //  SQL DEBUG
+    // 🔍 SQL DEBUG
     console.log("Inserting order with user_id:", userId);
 
     const insertOrderSql = `
@@ -110,12 +95,12 @@ export const placeOrder = (req, res) => {
       ],
       (err, orderResult) => {
         if (err) {
-          console.error(" Order insert error:", err);
+          console.error("❌ Order insert error:", err);
           return res.status(500).json({ success: false, message: "DB error" });
         }
 
         const orderId = orderResult.insertId;
-        console.log(" Order inserted. Order ID:", orderId);
+        console.log("✅ Order inserted. Order ID:", orderId);
 
         const values = items.map((it, index) => {
           console.log(`Item ${index + 1}:`, it);
@@ -140,13 +125,13 @@ export const placeOrder = (req, res) => {
 
         db.query(insertItemsSql, [values], (err2) => {
           if (err2) {
-            console.error(" Order items insert error:", err2);
+            console.error("❌ Order items insert error:", err2);
             return res
               .status(500)
               .json({ success: false, message: "DB error inserting items" });
           }
 
-          console.log(" Order items inserted successfully");
+          console.log("✅ Order items inserted successfully");
           console.log("===== PLACE ORDER END =====");
 
           return res.json({
@@ -161,7 +146,7 @@ export const placeOrder = (req, res) => {
       }
     );
   } catch (error) {
-    console.error(" Place order fatal error:", error);
+    console.error("🔥 Place order fatal error:", error);
     return res.status(500).json({ success: false, message: "Server error" });
   }
 };
@@ -209,16 +194,14 @@ export const getMyOrders = (req, res) => {
 
 
 
-
+// -----------------------------
 // GET ALL ORDERS
+// -----------------------------
 export const getAllOrders = (req, res) => {
   try {
     const phoneFilter = req.query.phone;
 
     let ordersSql = `SELECT * FROM orders`;
-
-   
-
     const params = [];
 
     if (phoneFilter) {
@@ -232,8 +215,6 @@ export const getAllOrders = (req, res) => {
       if (err) return res.status(500).json({ success: false, message: "DB error" });
 
       if (orders.length === 0) return res.json({ success: true, orders: [] });
-
-     
 
       const orderIds = orders.map(o => o.id);
 
@@ -268,10 +249,6 @@ export const getAllOrders = (req, res) => {
           pincode:o.pincode,
           totalAmount: o.totalAmount,
           orderStatus: o.orderStatus,
-          paymentMethod: o.paymentMethod,
-          paymentStatus: o.paymentStatus,
-          razorpayOrderId: o.razorpayOrderId,
-          razorpayPaymentId: o.razorpayPaymentId,
           createdAt: o.createdAt,
           items: grouped[o.id] || [],
         }));
@@ -286,8 +263,9 @@ export const getAllOrders = (req, res) => {
 };
 
 
-
+// -----------------------------
 // GET ORDER BY ID
+// -----------------------------
 export const getOrderById = (req, res) => {
   try {
     const orderId = req.params.id;
@@ -322,7 +300,7 @@ export const getOrderById = (req, res) => {
               price: ir.price,
               quantity: ir.quantity,
               imageUrl: ir.imageUrl,
-              itemStatus: ir.itemStatus, //  Added
+              itemStatus: ir.itemStatus, // ✅ Added
             }))
           }
         });
@@ -333,8 +311,9 @@ export const getOrderById = (req, res) => {
   }
 };
 
-
+// -----------------------------
 // UPDATE FULL ORDER STATUS
+// -----------------------------
 export const updateOrderStatus = (req, res) => {
   try {
     const orderId = req.params.id;
@@ -362,8 +341,9 @@ export const updateOrderStatus = (req, res) => {
   }
 };
 
-
+// -----------------------------
 // UPDATE INDIVIDUAL ITEM STATUS
+// -----------------------------
 export const updateItemStatus = (req, res) => {
   try {
     const { orderId, itemId } = req.params;

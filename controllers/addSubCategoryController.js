@@ -1,87 +1,36 @@
-// controllers/addSubCategoryController.js
-import dotenv from "dotenv";
-dotenv.config();
-
-import multer from "multer";
-import multerS3 from "multer-s3";
-import { S3Client, DeleteObjectCommand } from "@aws-sdk/client-s3";
-import db from "../db.js";
+import fs from "fs";
 import path from "path";
+import db from "../db.js";
+import { io } from "../server.js"; // socket.io
 
-// ⚡ Import Socket.IO instance from server.js
-import { io } from "../server.js";
+// ------------------ UPLOADS FOLDER ------------------
+const UPLOADS_DIR = path.join(process.cwd(), "uploads");
+if (!fs.existsSync(UPLOADS_DIR)) fs.mkdirSync(UPLOADS_DIR);
 
-// AWS S3 Config
-const S3_BUCKET = process.env.S3_BUCKET_NAME;
-const S3_FOLDER = "AspireBrandStore";
-const REGION = process.env.AWS_REGION;
+// ------------------ MULTER ------------------
+import multer from "multer";
 
-const s3 = new S3Client({
-  region: REGION,
-  credentials: {
-    accessKeyId: process.env.AWS_ACCESS_KEY_ID,
-    secretAccessKey: process.env.AWS_SECRET_ACCESS_KEY,
-  },
-});
-
-// Multer Upload Configuration
-const s3Storage = multerS3({
-  s3,
-  bucket: S3_BUCKET,
-  contentType: multerS3.AUTO_CONTENT_TYPE,
-  key: function (req, file, cb) {
-    const ext = path.extname(file.originalname) || "";
-    const filename = `${S3_FOLDER}/${Date.now()}-${Math.round(
-      Math.random() * 1e9
-    )}${ext}`;
+const storage = multer.diskStorage({
+  destination: (req, file, cb) => cb(null, UPLOADS_DIR),
+  filename: (req, file, cb) => {
+    const ext = path.extname(file.originalname);
+    const filename = `${Date.now()}-${Math.round(Math.random() * 1e9)}${ext}`;
     cb(null, filename);
   },
 });
 
-const uploadS3 = multer({ storage: s3Storage });
-// ✅ CKEditor single image upload middleware
-export const uploadEditor = uploadS3.single("upload");
+export const upload = multer({ storage });
 
-// Middleware for 4 images
-export const upload = uploadS3.fields([
-  { name: "image_1", maxCount: 1 },
-  { name: "image_2", maxCount: 1 },
-  { name: "image_3", maxCount: 1 },
-  { name: "image_4", maxCount: 1 },
-]);
+// ------------------ CONTROLLERS ------------------
 
-// Extract key from S3 URL
-function getS3KeyFromUrl(url) {
-  if (!url) return null;
-  const marker = ".amazonaws.com/";
-  if (url.includes(marker)) return url.split(marker)[1];
-
-  try {
-    const u = new URL(url);
-    let pathname = u.pathname.replace(/^\//, "");
-    const parts = pathname.split("/");
-    if (parts[0] === S3_BUCKET) parts.shift();
-    return parts.join("/");
-  } catch {
-    return null;
-  }
-}
-
-// Delete S3 file
-async function deleteS3Object(key) {
-  if (!key) return;
-  try {
-    await s3.send(new DeleteObjectCommand({ Bucket: S3_BUCKET, Key: key }));
-  } catch (err) {
-    console.warn("S3 Delete Error:", key, err);
-  }
-}
-
-// ------------------------------------------------------
-// 🟢 ADD SUB CATEGORY (POST)
-// ------------------------------------------------------
+// 🟢 Add SubCategory
 export const addSubCategory = (req, res) => {
   try {
+    console.log("🟢 ADD SUBCATEGORY API HIT");
+
+    console.log("📦 req.body =", req.body);
+    console.log("📂 req.files =", req.files);
+
     const {
       productCategory,
       subCategaryname,
@@ -93,53 +42,83 @@ export const addSubCategory = (req, res) => {
       gender,
     } = req.body;
 
-    // Validate required fields
+    const files = req.files || {};
+
+    console.log("✅ Parsed Fields:", {
+      productCategory,
+      subCategaryname,
+      price,
+      sku,
+      material,
+      brand,
+      gender,
+    });
+
+    // ---------------- VALIDATION ----------------
     if (!productCategory || !subCategaryname || !price || !sku) {
+      console.warn("⚠️ Missing required fields");
       return res.status(400).json({
         message: "Product Category, Sub Category, Price and SKU are required",
       });
     }
 
-    // Check 4 images
-    const filesPresent =
-      req.files?.image_1?.[0] &&
-      req.files?.image_2?.[0] &&
-      req.files?.image_3?.[0] &&
-      req.files?.image_4?.[0];
-
-    if (!filesPresent) {
-      return res
-        .status(400)
-        .json({ message: "All 4 images are required (image_1..image_4)" });
+    if (
+      !files.image_1 ||
+      !files.image_2 ||
+      !files.image_3 ||
+      !files.image_4
+    ) {
+      console.warn("⚠️ Missing images:", Object.keys(files));
+      return res.status(400).json({
+        message: "All 4 images are required",
+      });
     }
 
-    const image_1 = req.files.image_1[0].location;
-    const image_2 = req.files.image_2[0].location;
-    const image_3 = req.files.image_3[0].location;
-    const image_4 = req.files.image_4[0].location;
+    // ---------------- IMAGE PATHS ----------------
+    const image_1 = `/uploads/${files.image_1[0].filename}`;
+    const image_2 = `/uploads/${files.image_2[0].filename}`;
+    const image_3 = `/uploads/${files.image_3[0].filename}`;
+    const image_4 = `/uploads/${files.image_4[0].filename}`;
 
-    // Check for duplicate SKU
-    const checkSql = "SELECT id FROM subcategories WHERE LOWER(sku) = LOWER(?)";
+    console.log("🖼️ Image Paths:", {
+      image_1,
+      image_2,
+      image_3,
+      image_4,
+    });
 
-    db.query(checkSql, [sku], (checkErr, skuRes) => {
-      if (checkErr) return res.status(500).json({ message: "DB error", checkErr });
+    // ---------------- DUPLICATE SKU CHECK ----------------
+    console.log("🔍 Checking duplicate SKU:", sku);
 
-      if (skuRes.length > 0) {
-        return res.status(400).json({ message: "SKU already exists" });
-      }
+    db.query(
+      "SELECT id FROM subcategories WHERE LOWER(sku) = LOWER(?)",
+      [sku],
+      (err, skuRes) => {
+        if (err) {
+          console.error("❌ SKU Check DB Error:", err);
+          return res.status(500).json({ message: "DB error", err });
+        }
 
-      // Insert
-      const sql = `
-        INSERT INTO subcategories 
-        (productCategory, subCategaryname, price, image_1, image_2, image_3, image_4, material, sku, brand, description, gender, created_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-      `;
+        console.log("📄 SKU Check Result:", skuRes);
 
-      const createdAt = new Date().toISOString();
+        if (skuRes.length > 0) {
+          console.warn("⚠️ SKU already exists");
+          return res.status(400).json({ message: "SKU already exists" });
+        }
 
-      db.query(
-        sql,
-        [
+        // ---------------- INSERT QUERY ----------------
+        const sql = `
+          INSERT INTO subcategories 
+          (productCategory, subCategaryname, price, image_1, image_2, image_3, image_4, material, sku, brand, description, gender, created_at)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        `;
+
+        const createdAt = new Date()
+          .toISOString()
+          .slice(0, 19)
+          .replace("T", " ");
+
+        const values = [
           productCategory,
           subCategaryname,
           price,
@@ -153,11 +132,19 @@ export const addSubCategory = (req, res) => {
           description,
           gender,
           createdAt,
-        ],
-        (err, result) => {
-          if (err) return res.status(500).json({ message: "DB error", err });
+        ];
 
-          // 🔥 Emit socket event
+        console.log("📝 INSERT SQL:", sql);
+        console.log("📦 VALUES:", values);
+
+        db.query(sql, values, (err, result) => {
+          if (err) {
+            console.error("❌ INSERT DB Error:", err);
+            return res.status(500).json({ message: "DB error", err });
+          }
+
+          console.log("✅ INSERT SUCCESS:", result);
+
           io.emit("subCategoryAdded", {
             id: result.insertId,
             productCategory,
@@ -166,208 +153,108 @@ export const addSubCategory = (req, res) => {
             sku,
           });
 
-          return res.status(201).json({
-            message: "Sub Category added successfully",
+          res.status(201).json({
+            message: "SubCategory added successfully",
             id: result.insertId,
           });
-        }
-      );
-    });
+        });
+      }
+    );
   } catch (err) {
-    return res.status(500).json({ message: "Server error", err });
+    console.error("🔥 SERVER CRASH ERROR:", err);
+    res.status(500).json({ message: "Server error", err });
   }
 };
 
-// ------------------------------------------------------
-// 🟡 GET ALL SUB CATEGORIES
-// ------------------------------------------------------
+
+// 🟡 Get all subcategories
 export const getSubCategories = (req, res) => {
-  const sql = "SELECT * FROM subcategories ORDER BY id DESC";
-  db.query(sql, (err, results) => {
-    if (err) return res.status(500).json({ message: "DB error" });
-    res.status(200).json(results);
+  db.query("SELECT * FROM subcategories ORDER BY id DESC", (err, results) => {
+    if (err) return res.status(500).json({ message: "DB error", err });
+    res.json(results);
   });
 };
 
-// ------------------------------------------------------
-// 🟠 UPDATE SUB CATEGORY
-// ------------------------------------------------------
-export const updateSubCategory = async (req, res) => {
+// 🟠 Update SubCategory
+export const updateSubCategory = (req, res) => {
   try {
     const { id } = req.params;
-    console.log("🔹 Update Request for SubCategory ID:", id);
-    const {
-      productCategory,
-      subCategaryname,
-      price,
-      material,
-      sku,
-      brand,
-      description,
-      gender,
-    } = req.body;
-    console.log("🔹 Request body:", req.body);
+    const { productCategory, subCategaryname, price, material, sku, brand, description, gender } = req.body;
+    const files = req.files || {};
 
-    const imageFiles = {
-      image_1: req.files?.image_1?.[0],
-      image_2: req.files?.image_2?.[0],
-      image_3: req.files?.image_3?.[0],
-      image_4: req.files?.image_4?.[0],
-    };
-    console.log("🔹 Uploaded images:", imageFiles);
-
-    // 1️⃣ Fetch existing subcategory
-    db.query("SELECT * FROM subcategories WHERE id = ?", [id], async (err, rows) => {
-      if (err) {
-        console.error("❌ DB SELECT Error:", err);
-        return res.status(500).json({ message: "DB error", err });
-      }
-      if (rows.length === 0) {
-        console.warn("⚠️ SubCategory not found for ID:", id);
-        return res.status(404).json({ message: "Sub Category not found" });
-      }
+    db.query("SELECT * FROM subcategories WHERE id = ?", [id], (err, rows) => {
+      if (err) return res.status(500).json({ message: "DB error", err });
+      if (!rows.length) return res.status(404).json({ message: "Not found" });
 
       const existing = rows[0];
-      console.log("🔹 Existing SubCategory Data:", existing);
-
       let updateFields = [];
       let params = [];
 
-      // 2️⃣ Prepare field updates
-      const fieldsToUpdate = { productCategory, subCategaryname, price, material, sku, brand, description, gender };
-      for (const [key, value] of Object.entries(fieldsToUpdate)) {
+      const fields = { productCategory, subCategaryname, price, material, sku, brand, description, gender };
+      for (const [key, value] of Object.entries(fields)) {
         if (value !== undefined && value !== null && value !== "") {
-          console.log(`🔹 Field to update: ${key} = ${value}`);
           updateFields.push(`${key} = ?`);
           params.push(value);
         }
       }
 
-      // 3️⃣ Handle image updates
-      for (const [field, file] of Object.entries(imageFiles)) {
-        if (file) {
-          console.log(`🔹 Updating image field: ${field}`);
-          const newUrl = file.location; // multer-s3 file URL
-          const oldKey = getS3KeyFromUrl(existing[field]);
-          console.log(`🔹 Old S3 key: ${oldKey}`);
-          if (oldKey) {
-            await deleteS3Object(oldKey);
-            console.log(`✅ Deleted old S3 object: ${oldKey}`);
-          }
-          updateFields.push(`${field} = ?`);
+      ["image_1", "image_2", "image_3", "image_4"].forEach((imgKey) => {
+        if (files[imgKey]) {
+          const newUrl = `/uploads/${files[imgKey][0].filename}`;
+          updateFields.push(`${imgKey} = ?`);
           params.push(newUrl);
+
+          // Delete old file
+          const oldPath = path.join(process.cwd(), existing[imgKey] || "");
+          if (fs.existsSync(oldPath)) fs.unlinkSync(oldPath);
         }
-      }
+      });
 
-      if (updateFields.length === 0) {
-        console.warn("⚠️ Nothing to update");
-        return res.status(400).json({ message: "Nothing to update" });
-      }
+      if (!updateFields.length) return res.status(400).json({ message: "Nothing to update" });
 
-      // 4️⃣ Execute DB update
       const sql = `UPDATE subcategories SET ${updateFields.join(", ")} WHERE id = ?`;
       params.push(id);
-      console.log("🔹 SQL Update:", sql, "Params:", params);
 
-      db.query(sql, params, (updateErr) => {
-        if (updateErr) {
-          console.error("❌ DB UPDATE Error:", updateErr);
-          return res.status(500).json({ message: "DB error", err: updateErr });
-        }
-        console.log("✅ SubCategory updated in DB");
+      db.query(sql, params, (err) => {
+        if (err) return res.status(500).json({ message: "DB error", err });
 
-        // 5️⃣ Fetch updated row
-        db.query("SELECT * FROM subcategories WHERE id = ?", [id], (fetchErr, updatedRows) => {
-          if (fetchErr || updatedRows.length === 0) {
-            console.error("❌ Fetch updated row failed:", fetchErr);
-            return res.status(200).json({ message: "Sub Category updated, but fetch failed" });
-          }
+        db.query("SELECT * FROM subcategories WHERE id = ?", [id], (err, updatedRows) => {
+          if (err || !updatedRows.length) return res.status(200).json({ message: "Updated but fetch failed" });
 
-          const updatedRow = updatedRows[0];
-          console.log("🔹 Fetched Updated Row:", updatedRow);
-
-          // 6️⃣ Emit single socket event with full data
-          console.log("🔹 Emitting socket event: subCategoryUpdated");
-          io.emit("subCategoryUpdated", updatedRow);
-
-          // 7️⃣ Respond to client
-          return res.status(200).json({
-            message: "Sub Category updated successfully",
-            updated: updatedRow,
-          });
+          io.emit("subCategoryUpdated", updatedRows[0]);
+          res.json({ message: "Updated successfully", updated: updatedRows[0] });
         });
       });
     });
   } catch (err) {
-    console.error("❌ Update SubCategory Error:", err);
-    return res.status(500).json({ message: "Server error", err });
+    res.status(500).json({ message: "Server error", err });
   }
 };
 
-
-// ------------------------------------------------------
-// 🔴 DELETE SUB CATEGORY
-// ------------------------------------------------------
+// 🔴 Delete SubCategory
 export const deleteSubCategory = (req, res) => {
-  try {
-    const { id } = req.params;
+  const { id } = req.params;
 
-    db.query(
-      "SELECT * FROM subcategories WHERE id = ?",
-      [id],
-      async (err, rows) => {
-        if (err) return res.status(500).json({ message: "DB error" });
-        if (rows.length === 0)
-          return res.status(404).json({ message: "Not found" });
+  db.query("SELECT * FROM subcategories WHERE id = ?", [id], (err, rows) => {
+    if (err) return res.status(500).json({ message: "DB error", err });
+    if (!rows.length) return res.status(404).json({ message: "Not found" });
 
-        const r = rows[0];
+    const existing = rows[0];
+    ["image_1", "image_2", "image_3", "image_4"].forEach((imgKey) => {
+      const oldPath = path.join(process.cwd(), existing[imgKey] || "");
+      if (fs.existsSync(oldPath)) fs.unlinkSync(oldPath);
+    });
 
-        // Delete S3 images
-        const keys = [
-          getS3KeyFromUrl(r.image_1),
-          getS3KeyFromUrl(r.image_2),
-          getS3KeyFromUrl(r.image_3),
-          getS3KeyFromUrl(r.image_4),
-        ];
-        await Promise.all(keys.map((k) => deleteS3Object(k)));
-
-        // Delete DB row
-        db.query(
-          "DELETE FROM subcategories WHERE id = ?",
-          [id],
-          (delErr) => {
-            if (delErr)
-              return res.status(500).json({ message: "DB error", delErr });
-
-            // 🔥 Socket Emit
-            io.emit("subCategoryDeleted", id);
-
-            res.status(200).json({
-              message: "Sub Category deleted successfully",
-            });
-          }
-        );
-      }
-    );
-  } catch (err) {
-    return res.status(500).json({ message: "Server error", err });
-  }
+    db.query("DELETE FROM subcategories WHERE id = ?", [id], (err) => {
+      if (err) return res.status(500).json({ message: "DB error", err });
+      io.emit("subCategoryDeleted", id);
+      res.json({ message: "Deleted successfully" });
+    });
+  });
 };
 
-
-
-
-export const uploadEditorImage = async (req, res) => {
-  try {
-    if (!req.file) {
-      return res.status(400).json({ message: "No image uploaded" });
-    }
-
-   return res.status(200).json({
-  default: req.file.location, // ✅ REQUIRED
-});
-  } catch (error) {
-    console.error("CKEditor Upload Error:", error);
-    return res.status(500).json({ message: "Upload failed" });
-  }
+// ✅ CKEditor image upload
+export const uploadEditorImage = (req, res) => {
+  if (!req.file) return res.status(400).json({ message: "No image uploaded" });
+  res.json({ default: `/uploads/${req.file.filename}` });
 };

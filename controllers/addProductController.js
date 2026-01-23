@@ -1,272 +1,146 @@
-// controllers/addProductController.js
-import dotenv from "dotenv";
-dotenv.config();
-import { io } from "../server.js";
 import multer from "multer";
-import multerS3 from "multer-s3";
-import { S3Client, DeleteObjectCommand } from "@aws-sdk/client-s3";
-import db from "../db.js"; // your mysql connection
+import fs from "fs";
 import path from "path";
+import db from "../db.js";
 
-const S3_BUCKET = process.env.S3_BUCKET_NAME;
-const S3_FOLDER = "AspireBrandStore"; // as you requested
-const REGION = process.env.AWS_REGION;
+// ------------------ UPLOAD FOLDER SETUP ------------------
 
-// Create S3 client
-const s3 = new S3Client({
-  region: REGION,
-  credentials: {
-    accessKeyId: process.env.AWS_ACCESS_KEY_ID,
-    secretAccessKey: process.env.AWS_SECRET_ACCESS_KEY,
+const uploadDir = path.join(process.cwd(), "uploads");
+
+if (!fs.existsSync(uploadDir)) {
+  fs.mkdirSync(uploadDir);
+}
+
+// ------------------ MULTER STORAGE ------------------
+
+const storage = multer.diskStorage({
+  destination: (req, file, cb) => {
+    cb(null, uploadDir);
+  },
+  filename: (req, file, cb) => {
+    const ext = path.extname(file.originalname);
+    const filename = `${Date.now()}-${Math.round(Math.random() * 1e9)}${ext}`;
+    cb(null, filename);
   },
 });
 
-// Multer-S3 storage (NO acl)
-const upload = multer({
-  storage: multerS3({
-    s3,
-    bucket: S3_BUCKET,
-    contentType: multerS3.AUTO_CONTENT_TYPE,
-    key: function (req, file, cb) {
-      const ext = path.extname(file.originalname) || "";
-      const filename = `${S3_FOLDER}/${Date.now()}-${Math.round(Math.random() * 1e9)}${ext}`;
-      cb(null, filename);
-    },
-  }),
-});
+export const upload = multer({ storage });
 
-// Helper: extract S3 object key from S3 URL
-// Handles patterns like:
-// https://bucket.s3.region.amazonaws.com/AspireBrandStore/xxx.jpg
-// or https://s3.region.amazonaws.com/bucket/AspireBrandStore/xxx.jpg
-function getS3KeyFromUrl(url) {
-  if (!url) return null;
-  // Try split by .amazonaws.com/
-  const marker = ".amazonaws.com/";
-  if (url.includes(marker)) {
-    return url.split(marker)[1];
-  }
-  // fallback: try after bucket name
-  try {
-    const u = new URL(url);
-    // pathname contains /AspireBrandStore/xxx.jpg or /bucket/AspireBrandStore/xxx.jpg
-    let pathname = u.pathname;
-    if (pathname.startsWith("/")) pathname = pathname.slice(1);
-    // If bucket-name is part of pathname (rare), remove first segment if it equals bucket
-    const parts = pathname.split("/");
-    if (parts[0] === S3_BUCKET) parts.shift();
-    return parts.join("/");
-  } catch (e) {
-    return null;
-  }
-}
+// ------------------ CONTROLLERS ------------------
 
-// ----------------- CONTROLLERS -----------------
-
-// ADD Product (single image required)
+// ADD Product
 export const addProduct = (req, res) => {
   try {
-    // Debug logs (remove in prod if desired)
-    // console.log("Body:", req.body);
-    // console.log("File:", req.file);
-
     const { productName } = req.body;
     const file = req.file;
 
-    if (!productName || productName.trim() === "") {
+    if (!productName?.trim()) {
       return res.status(400).json({ message: "Product name is required" });
     }
 
-    if (!file || !file.location) {
+    if (!file) {
       return res.status(400).json({ message: "Product image is required" });
     }
 
-    // Normalize product name uniqueness (case-insensitive)
-    const checkSql = "SELECT id FROM products WHERE LOWER(productName) = LOWER(?)";
-    db.query(checkSql, [productName.trim()], (checkErr, checkRes) => {
-      if (checkErr) {
-        console.error("DB Check Error:", checkErr);
-        return res.status(500).json({ message: "Database error", error: checkErr });
+    const imageUrl = `/uploads/${file.filename}`;
+
+    const checkSql =
+      "SELECT id FROM products WHERE LOWER(productName) = LOWER(?)";
+
+    db.query(checkSql, [productName.trim()], (err, result) => {
+      if (err) return res.status(500).json({ message: "DB error", err });
+
+      if (result.length > 0) {
+        fs.unlinkSync(file.path); // delete uploaded file
+        return res.status(400).json({ message: "Product already exists" });
       }
 
-      if (checkRes.length > 0) {
-        // Optionally: delete uploaded file from S3 because product not created
-        // We'll try to delete uploaded file to avoid orphan objects
-        const uploadedKey = getS3KeyFromUrl(file.location);
-        if (uploadedKey) {
-          s3.send(new DeleteObjectCommand({ Bucket: S3_BUCKET, Key: uploadedKey }))
-            .catch((e) => console.warn("Failed to remove orphan upload:", e));
-        }
+      const insertSql =
+        "INSERT INTO products (productName, productImage) VALUES (?, ?)";
 
-        return res.status(400).json({ message: "Product name already exists" });
-      }
+      db.query(insertSql, [productName.trim(), imageUrl], (err, data) => {
+        if (err) return res.status(500).json({ message: "DB error", err });
 
-      const insertSql = "INSERT INTO products (productName, productImage) VALUES (?, ?)";
-      db.query(insertSql, [productName.trim(), file.location], (insErr, insRes) => {
-        if (insErr) {
-          console.error("DB Insert Error:", insErr);
-          return res.status(500).json({ message: "Database error", error: insErr });
-        }
-
-        return res.status(201).json({
+        res.status(201).json({
           message: "Product added successfully",
-          productId: insRes.insertId,
-          productImage: file.location,
+          productId: data.insertId,
+          productImage: imageUrl,
         });
       });
     });
   } catch (err) {
-    console.error("Add Product Error:", err);
-    return res.status(500).json({ message: "Server error", error: err });
+    res.status(500).json({ message: "Server error", err });
   }
 };
 
-// GET All Products
+// GET Products
 export const getProducts = (req, res) => {
-  const sql = "SELECT id, productName, productImage FROM products ORDER BY id DESC";
+  const sql = "SELECT * FROM products ORDER BY id DESC";
   db.query(sql, (err, results) => {
-    if (err) {
-      console.error("DB Fetch Error:", err);
-      return res.status(500).json({ message: "Database error", error: err });
-    }
-    // results is an array of rows
-    return res.status(200).json(results);
+    if (err) return res.status(500).json({ message: "DB error", err });
+    res.json(results);
   });
 };
 
-// UPDATE Product (replace image if new file provided; old image deleted from S3)
+// UPDATE Product
 export const updateProduct = (req, res) => {
-  try {
-    const { id } = req.params;
-    const { productName } = req.body;
-    const file = req.file; // might be undefined when user doesn't upload a new image
+  const { id } = req.params;
+  const { productName } = req.body;
+  const file = req.file;
 
-    if (!productName || productName.trim() === "") {
-      return res.status(400).json({ message: "Product name is required" });
+  if (!productName?.trim()) {
+    return res.status(400).json({ message: "Product name is required" });
+  }
+
+  const findSql = "SELECT productImage FROM products WHERE id = ?";
+
+  db.query(findSql, [id], (err, result) => {
+    if (err) return res.status(500).json({ message: "DB error", err });
+    if (result.length === 0)
+      return res.status(404).json({ message: "Product not found" });
+
+    let imageUrl = result[0].productImage;
+
+    if (file) {
+      // delete old image
+      const oldPath = path.join(process.cwd(), result[0].productImage);
+      if (fs.existsSync(oldPath)) fs.unlinkSync(oldPath);
+
+      imageUrl = `/uploads/${file.filename}`;
     }
 
-    // Check product exists
-    const checkProductSql = "SELECT productImage FROM products WHERE id = ?";
-    db.query(checkProductSql, [id], (checkErr, productRes) => {
-      if (checkErr) {
-        console.error("DB Check Error:", checkErr);
-        return res.status(500).json({ message: "Database error", error: checkErr });
-      }
+    const updateSql =
+      "UPDATE products SET productName = ?, productImage = ? WHERE id = ?";
 
-      if (productRes.length === 0) {
-        // If a new file was uploaded, clean it up
-        if (file && file.location) {
-          const key = getS3KeyFromUrl(file.location);
-          if (key) {
-            s3.send(new DeleteObjectCommand({ Bucket: S3_BUCKET, Key: key }))
-              .catch(() => {});
-          }
-        }
-        return res.status(404).json({ message: "Product not found" });
-      }
-
-      // Check duplicate name (exclude current id)
-      const dupCheckSql = "SELECT id FROM products WHERE LOWER(productName) = LOWER(?) AND id != ?";
-      db.query(dupCheckSql, [productName.trim(), id], async (dupErr, dupRes) => {
-        if (dupErr) {
-          console.error("DB Duplicate Check Error:", dupErr);
-          // cleanup uploaded file if exists
-          if (file && file.location) {
-            const key = getS3KeyFromUrl(file.location);
-            if (key) s3.send(new DeleteObjectCommand({ Bucket: S3_BUCKET, Key: key })).catch(()=>{});
-          }
-          return res.status(500).json({ message: "Database error", error: dupErr });
-        }
-
-        if (dupRes.length > 0) {
-          if (file && file.location) {
-            const key = getS3KeyFromUrl(file.location);
-            if (key) s3.send(new DeleteObjectCommand({ Bucket: S3_BUCKET, Key: key })).catch(()=>{});
-          }
-          return res.status(400).json({ message: "Product name already exists" });
-        }
-
-        const oldImageUrl = productRes[0].productImage;
-        let newImageUrl = oldImageUrl;
-
-        // If a new file is provided -> delete old S3 object (if exists) and set new URL
-        if (file && file.location) {
-          newImageUrl = file.location;
-
-          // delete old image from S3 (best-effort)
-          const oldKey = getS3KeyFromUrl(oldImageUrl);
-          if (oldKey) {
-            try {
-              await s3.send(new DeleteObjectCommand({ Bucket: S3_BUCKET, Key: oldKey }));
-              // console.log("Deleted old image from S3:", oldKey);
-            } catch (delErr) {
-              console.warn("Failed to delete old S3 object:", delErr);
-              // continue anyway
-            }
-          }
-        }
-
-        // Update DB
-        const updateSql = "UPDATE products SET productName = ?, productImage = ? WHERE id = ?";
-        db.query(updateSql, [productName.trim(), newImageUrl, id], (updErr) => {
-          if (updErr) {
-            console.error("DB Update Error:", updErr);
-            return res.status(500).json({ message: "Database error", error: updErr });
-          }
-          return res.status(200).json({ message: "Product updated successfully" });
-        });
-      });
+    db.query(updateSql, [productName.trim(), imageUrl, id], (err) => {
+      if (err) return res.status(500).json({ message: "DB error", err });
+      res.json({ message: "Product updated successfully" });
     });
-  } catch (err) {
-    console.error("Update Product Error:", err);
-    return res.status(500).json({ message: "Server error", error: err });
-  }
+  });
 };
 
-// DELETE Product (delete image from S3 then DB)
+// DELETE Product
 export const deleteProduct = (req, res) => {
-  try {
-    const { id } = req.params;
+  const { id } = req.params;
 
-    const selectSql = "SELECT productImage FROM products WHERE id = ?";
-    db.query(selectSql, [id], async (selErr, selRes) => {
-      if (selErr) {
-        console.error("DB Select Error:", selErr);
-        return res.status(500).json({ message: "Database error", error: selErr });
-      }
+  const findSql = "SELECT productImage FROM products WHERE id = ?";
 
-      if (selRes.length === 0) {
-        return res.status(404).json({ message: "Product not found" });
-      }
+  db.query(findSql, [id], (err, result) => {
+    if (err) return res.status(500).json({ message: "DB error", err });
+    if (result.length === 0)
+      return res.status(404).json({ message: "Product not found" });
 
-      const imageUrl = selRes[0].productImage;
-      const key = getS3KeyFromUrl(imageUrl);
+    const imagePath = path.join(process.cwd(), result[0].productImage);
 
-      if (key) {
-        try {
-          await s3.send(new DeleteObjectCommand({ Bucket: S3_BUCKET, Key: key }));
-          // console.log("Deleted image from S3:", key);
-        } catch (s3DelErr) {
-          console.warn("S3 Delete Error:", s3DelErr);
-          // proceed to delete DB row anyway
-        }
-      }
+    if (fs.existsSync(imagePath)) {
+      fs.unlinkSync(imagePath);
+    }
 
-      const deleteSql = "DELETE FROM products WHERE id = ?";
-      db.query(deleteSql, [id], (delErr, delRes) => {
-        if (delErr) {
-          console.error("DB Delete Error:", delErr);
-          return res.status(500).json({ message: "Database error", error: delErr });
-        }
+    const deleteSql = "DELETE FROM products WHERE id = ?";
 
-        return res.status(200).json({ message: "Product deleted successfully" });
-      });
+    db.query(deleteSql, [id], (err) => {
+      if (err) return res.status(500).json({ message: "DB error", err });
+      res.json({ message: "Product deleted successfully" });
     });
-  } catch (err) {
-    console.error("Delete Product Error:", err);
-    return res.status(500).json({ message: "Server error", error: err });
-  }
+  });
 };
-
-// Export upload and controllers
-export { upload };

@@ -1,16 +1,9 @@
-import express from "express";
-import {
-  getStocks,
-  getCategories,
-  updateStock,
-  getStockById,
-} from "../controllers/StockController.js";
-
+const express = require("express");
 const router = express.Router();
+const stock = require("../controllers/StockController");
 
-router.get("/getStocks", getStocks);
-router.get("/categories", getCategories);
-router.post("/updateStock", updateStock);
-router.get("/:id", getStockById);
-
-export default router;
+router.get("/getStocks", stock.getStocks);
+router.get("/categories", stock.getCategories);
+router.post("/updateStock", stock.updateStock);
+router.get("/getStockById", stock.getStockById );
+module.exports = router;

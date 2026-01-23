@@ -1,31 +1,46 @@
-// routes/subcategoryRoutes.js
 import express from "express";
 import {
-  upload, 
-    
+  upload,
   addSubCategory,
   getSubCategories,
   updateSubCategory,
   deleteSubCategory,
-  uploadEditorImage, // ✅ ADD THIS
+  uploadEditorImage,
 } from "../controllers/addSubCategoryController.js";
-
-import { uploadEditor }  from "../middleware/uploadEditor.js";
-
 
 const router = express.Router();
 
-// Subcategory CRUD
-router.post("/", upload, addSubCategory);
+// ------------------ 4 images upload ------------------
+router.post(
+  "/",
+  upload.fields([
+    { name: "image_1", maxCount: 1 },
+    { name: "image_2", maxCount: 1 },
+    { name: "image_3", maxCount: 1 },
+    { name: "image_4", maxCount: 1 },
+  ]),
+  addSubCategory
+);
+
+// ------------------ Get all ------------------
 router.get("/", getSubCategories);
-router.put("/:id", upload, updateSubCategory);
+
+// ------------------ Update ------------------
+router.put(
+  "/:id",
+  upload.fields([
+    { name: "image_1", maxCount: 1 },
+    { name: "image_2", maxCount: 1 },
+    { name: "image_3", maxCount: 1 },
+    { name: "image_4", maxCount: 1 },
+  ]),
+  updateSubCategory
+);
+
+// ------------------ Delete -----------------------
 router.delete("/:id", deleteSubCategory);
 
-// ✅ CKEditor image upload route
-
-router.post("/upload-image", uploadEditor, uploadEditorImage);
+// ------------------ CKEditor image ------------------
+router.post("/upload-image", upload.single("upload"), uploadEditorImage);
 
 export default router;
-
-
-
