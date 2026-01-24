@@ -10,11 +10,8 @@ import {
 const router = express.Router();
 
 router.post("/add", upload.single("bannerImage"), addBanner);
-
 router.get("/all", getBanners);
-
 router.put("/update/:id", upload.single("bannerImage"), updateBanner);
-
 router.delete("/delete/:id", deleteBanner);
 
 export default router;

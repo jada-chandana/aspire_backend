@@ -4,18 +4,20 @@ import {
   loginUser,
   getUserProfile,
   updateUserProfile,
-  uploadCategory,
+  uploadProfile,      // changed here
   updatePassword,
-forgotPassword,
+  forgotPassword,
 } from "../controllers/CustomerRegisterController.js";
 import { verifyToken } from "../middleware/authMiddleware.js";
 
 const router = express.Router();
 
-router.post("/register", uploadCategory.single("profile"), registerUser);
+//  URLS REMAIN SAME — NO CHANGE
+router.post("/register", uploadProfile.single("profile"), registerUser);
 router.post("/login", loginUser);
 router.get("/profile", verifyToken, getUserProfile);
-router.put("/profile", verifyToken, uploadCategory.single("profile"), updateUserProfile);
+router.put("/profile", verifyToken, uploadProfile.single("profile"), updateUserProfile);
 router.put("/update-password", verifyToken, updatePassword);
 router.post("/forgot-password", forgotPassword);
+
 export default router;

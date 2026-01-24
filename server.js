@@ -25,10 +25,21 @@ const server = http.createServer(app);
 // Initialize socket
 io = new Server(server, {
   cors: {
-     origin: ["http://localhost:5173", "http://10.0.2.2:5173","https://abs-admin-dashboard-frontend.vercel.app", "https://jewellery.aspireths.com","https://aspire-brand-store-website.vercel.app","https://www.aspirebrand.store"],
+    origin: [
+      "http://localhost:5173",
+      "http://10.0.2.2:5173",
+      "http://localhost:8081",
+      "http://10.0.2.2:8081",
+      "https://abs-admin-dashboard-frontend.vercel.app",
+      "https://jewellery.aspireths.com",
+      "https://aspire-brand-store-website.vercel.app",
+      "https://www.aspirebrand.store"
+    ],
     credentials: true,
+    methods: ["GET", "POST"],
   },
 });
+
 
 // On client connection
 io.on("connection", (socket) => {
@@ -42,10 +53,22 @@ io.on("connection", (socket) => {
 // ----------- MIDDLEWARES -------------
 app.use(
   cors({
-    origin: ["http://localhost:5173","http://localhost:5174", "http://10.0.2.2:5173","https://abs-admin-dashboard-frontend.vercel.app", "https://jewellery.aspireths.com","https://aspire-brand-store-website.vercel.app","https://www.aspirebrand.store"],
+    origin: [
+      "http://localhost:5173",
+      "http://localhost:5174",
+      "http://localhost:8081",
+      "http://10.0.2.2:8081",
+      "https://abs-admin-dashboard-frontend.vercel.app",
+      "https://jewellery.aspireths.com",
+      "https://aspire-brand-store-website.vercel.app",
+      "https://www.aspirebrand.store"
+    ],
     credentials: true,
+    methods: ["GET", "POST", "PUT", "DELETE", "OPTIONS"],
+    allowedHeaders: ["Content-Type", "Authorization"],
   })
 );
+
 
 app.use(express.json());
 app.use(express.urlencoded({ extended: true }));
