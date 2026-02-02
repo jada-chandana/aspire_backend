@@ -1,20 +1,12 @@
 // controllers/orderController.js
 import db from "../db.js";
 
-
-
 // -----------------------------
-// PLACE ORDER
+// PLACE ORDER (UPDATED FOR PHONEPE)
 // -----------------------------
 export const placeOrder = (req, res) => {
   try {
-    // 🔍 AUTH DEBUG
-    console.log("===== PLACE ORDER START =====");
-    console.log("Authorization Header:", req.headers.authorization);
-    console.log("Decoded User (req.user):", req.user);
-
-    const userId = req.user?.id || null;
-    console.log("User ID extracted:", userId);
+    const userId = req.user?.id;
 
     const {
       fullName,
@@ -25,22 +17,8 @@ export const placeOrder = (req, res) => {
       items,
       totalAmount,
       paymentMethod = "COD",
-      paymentStatus = "PENDING",
-      razorpayOrderId = null,
-      razorpayPaymentId = null,
+      merchantTransactionId = null, // 👈 PhonePe TXN ID
     } = req.body;
-
-    // 🔍 BODY DEBUG
-    console.log("Order Request Body:", {
-      fullName,
-      phone,
-      address,
-      city,
-      pincode,
-      totalAmount,
-      paymentMethod,
-      itemsCount: items?.length,
-    });
 
     if (
       !fullName ||
@@ -51,14 +29,14 @@ export const placeOrder = (req, res) => {
       !Array.isArray(items) ||
       items.length === 0
     ) {
-      console.warn("❌ Validation failed: Missing required fields");
       return res
         .status(400)
         .json({ success: false, message: "Missing required fields" });
     }
 
-    // 🔍 SQL DEBUG
-    console.log("Inserting order with user_id:", userId);
+    // ✅ COD = PAID | ONLINE = PENDING
+    const paymentStatus =
+      paymentMethod === "COD" ? "PAID" : "PENDING";
 
     const insertOrderSql = `
       INSERT INTO orders 
@@ -72,10 +50,9 @@ export const placeOrder = (req, res) => {
         totalAmount,
         paymentMethod,
         paymentStatus,
-        razorpayOrderId,
-        razorpayPaymentId
+        razorpayOrderId
       )
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `;
 
     db.query(
@@ -90,66 +67,49 @@ export const placeOrder = (req, res) => {
         totalAmount,
         paymentMethod,
         paymentStatus,
-        razorpayOrderId,
-        razorpayPaymentId,
+        merchantTransactionId, // 👈 PhonePe txn id stored here
       ],
       (err, orderResult) => {
         if (err) {
-          console.error("❌ Order insert error:", err);
-          return res.status(500).json({ success: false, message: "DB error" });
+          console.error("Order insert error:", err);
+          return res.status(500).json({ success: false });
         }
 
         const orderId = orderResult.insertId;
-        console.log("✅ Order inserted. Order ID:", orderId);
 
-        const values = items.map((it, index) => {
-          console.log(`Item ${index + 1}:`, it);
-          return [
-            orderId,
-            it.id ?? null,
-            it.name ?? it.productName ?? "Unknown",
-            it.price ?? 0,
-            it.qty ?? it.quantity ?? 1,
-            it.imageUri ?? it.imageUrl ?? null,
-            "Pending",
-          ];
-        });
+        const values = items.map((it) => [
+          orderId,
+          it.id,
+          it.name,
+          it.price,
+          it.qty,
+          it.imageUri,
+          "Pending",
+        ]);
 
-        console.log("Inserting order items:", values.length);
-
-        const insertItemsSql = `
+        db.query(
+          `
           INSERT INTO order_items
           (orderId, productId, productName, price, quantity, imageUrl, itemStatus)
           VALUES ?
-        `;
-
-        db.query(insertItemsSql, [values], (err2) => {
-          if (err2) {
-            console.error("❌ Order items insert error:", err2);
-            return res
-              .status(500)
-              .json({ success: false, message: "DB error inserting items" });
+          `,
+          [values],
+          () => {
+            return res.json({
+              success: true,
+              orderId,
+              paymentStatus,
+            });
           }
-
-          console.log("✅ Order items inserted successfully");
-          console.log("===== PLACE ORDER END =====");
-
-          return res.json({
-            success: true,
-            message: "Order placed successfully",
-            orderId,
-            paymentMethod,
-            paymentStatus,
-            totalAmount,
-          });
-        });
+        );
       }
     );
   } catch (error) {
-    console.error("🔥 Place order fatal error:", error);
-    return res.status(500).json({ success: false, message: "Server error" });
+    console.error("Place order error:", error);
+    res.status(500).json({ success: false });
   }
 };
+
 
 // controllers/orderController.js
 export const getMyOrders = (req, res) => {
