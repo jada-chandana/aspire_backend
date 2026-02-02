@@ -21,16 +21,13 @@ const storage = multer.diskStorage({
 
 export const upload = multer({ storage });
 
+
+
 // ------------------ CONTROLLERS ------------------
 
-// 🟢 Add SubCategory
+//  Add SubCategory
 export const addSubCategory = (req, res) => {
   try {
-    console.log("🟢 ADD SUBCATEGORY API HIT");
-
-    console.log("📦 req.body =", req.body);
-    console.log("📂 req.files =", req.files);
-
     const {
       productCategory,
       subCategaryname,
@@ -42,218 +39,233 @@ export const addSubCategory = (req, res) => {
       gender,
     } = req.body;
 
-    const files = req.files || {};
+    const mediaFiles = req.files || [];
 
-    console.log("✅ Parsed Fields:", {
-      productCategory,
-      subCategaryname,
-      price,
-      sku,
-      material,
-      brand,
-      gender,
-    });
-
-    // ---------------- VALIDATION ----------------
     if (!productCategory || !subCategaryname || !price || !sku) {
-      console.warn("⚠️ Missing required fields");
-      return res.status(400).json({
-        message: "Product Category, Sub Category, Price and SKU are required",
-      });
+      return res.status(400).json({ message: "Required fields missing" });
     }
 
-    if (
-      !files.image_1 ||
-      !files.image_2 ||
-      !files.image_3 ||
-      !files.image_4
-    ) {
-      console.warn("⚠️ Missing images:", Object.keys(files));
-      return res.status(400).json({
-        message: "All 4 images are required",
-      });
+    if (!mediaFiles.length) {
+      return res.status(400).json({ message: "At least 1 media file required" });
     }
-
-    // ---------------- IMAGE PATHS ----------------
-    const image_1 = `/uploads/${files.image_1[0].filename}`;
-    const image_2 = `/uploads/${files.image_2[0].filename}`;
-    const image_3 = `/uploads/${files.image_3[0].filename}`;
-    const image_4 = `/uploads/${files.image_4[0].filename}`;
-
-    console.log("🖼️ Image Paths:", {
-      image_1,
-      image_2,
-      image_3,
-      image_4,
-    });
-
-    // ---------------- DUPLICATE SKU CHECK ----------------
-    console.log("🔍 Checking duplicate SKU:", sku);
 
     db.query(
-      "SELECT id FROM subcategories WHERE LOWER(sku) = LOWER(?)",
+      "SELECT id FROM subcategories WHERE LOWER(sku)=LOWER(?)",
       [sku],
       (err, skuRes) => {
-        if (err) {
-          console.error("❌ SKU Check DB Error:", err);
-          return res.status(500).json({ message: "DB error", err });
+        if (skuRes.length) {
+          return res.status(400).json({ message: "SKU exists" });
         }
 
-        console.log("📄 SKU Check Result:", skuRes);
-
-        if (skuRes.length > 0) {
-          console.warn("⚠️ SKU already exists");
-          return res.status(400).json({ message: "SKU already exists" });
-        }
-
-        // ---------------- INSERT QUERY ----------------
         const sql = `
           INSERT INTO subcategories 
-          (productCategory, subCategaryname, price, image_1, image_2, image_3, image_4, material, sku, brand, description, gender, created_at)
-          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          (productCategory, subCategaryname, price, material, sku, brand, description, gender, created_at)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, NOW())
         `;
 
-        const createdAt = new Date()
-          .toISOString()
-          .slice(0, 19)
-          .replace("T", " ");
+        db.query(
+          sql,
+          [productCategory, subCategaryname, price, material, sku, brand, description, gender],
+          (err, result) => {
+            const subId = result.insertId;
 
-        const values = [
-          productCategory,
-          subCategaryname,
-          price,
-          image_1,
-          image_2,
-          image_3,
-          image_4,
-          material,
-          sku,
-          brand,
-          description,
-          gender,
-          createdAt,
-        ];
+            // Insert media rows
+            mediaFiles.forEach((file, index) => {
+              const url = `/uploads/${file.filename}`;
+              db.query(
+                "INSERT INTO subcategory_media (subcategory_id, media_url, media_order) VALUES (?, ?, ?)",
+                [subId, url, index + 1]
+              );
+            });
 
-        console.log("📝 INSERT SQL:", sql);
-        console.log("📦 VALUES:", values);
-
-        db.query(sql, values, (err, result) => {
-          if (err) {
-            console.error("❌ INSERT DB Error:", err);
-            return res.status(500).json({ message: "DB error", err });
+            res.status(201).json({ message: "Added", id: subId });
           }
-
-          console.log("✅ INSERT SUCCESS:", result);
-
-          io.emit("subCategoryAdded", {
-            id: result.insertId,
-            productCategory,
-            subCategaryname,
-            price,
-            sku,
-          });
-
-          res.status(201).json({
-            message: "SubCategory added successfully",
-            id: result.insertId,
-          });
-        });
+        );
       }
     );
   } catch (err) {
-    console.error("🔥 SERVER CRASH ERROR:", err);
     res.status(500).json({ message: "Server error", err });
   }
 };
 
 
-// 🟡 Get all subcategories
+
+//  Get all subcategories
 export const getSubCategories = (req, res) => {
-  db.query("SELECT * FROM subcategories ORDER BY id DESC", (err, results) => {
-    if (err) return res.status(500).json({ message: "DB error", err });
-    res.json(results);
+  const sql = `
+    SELECT 
+      s.*,
+      m.media_url,
+      m.media_order
+    FROM subcategories s
+    LEFT JOIN subcategory_media m 
+      ON s.id = m.subcategory_id
+    ORDER BY s.id DESC, m.media_order ASC
+  `;
+
+  db.query(sql, (err, rows) => {
+    if (err) return res.status(500).json(err);
+
+    //  Group media by subcategory
+    const grouped = {};
+
+    rows.forEach(row => {
+      if (!grouped[row.id]) {
+        grouped[row.id] = {
+          ...row,
+          media: [],
+        };
+      }
+
+      if (row.media_url) {
+        grouped[row.id].media.push(row.media_url);
+      }
+
+      // Remove unwanted fields
+      delete grouped[row.id].media_url;
+      delete grouped[row.id].media_order;
+    });
+
+    res.json(Object.values(grouped));
   });
 };
 
-// 🟠 Update SubCategory
+
+
+//  Update SubCategory
 export const updateSubCategory = (req, res) => {
-  try {
-    const { id } = req.params;
-    const { productCategory, subCategaryname, price, material, sku, brand, description, gender } = req.body;
-    const files = req.files || {};
+  const { id } = req.params;
+  const {
+    productCategory,
+    subCategaryname,
+    price,
+    material,
+    sku,
+    brand,
+    description,
+    gender,
+    existingMedia = [],
+  } = req.body;
 
-    db.query("SELECT * FROM subcategories WHERE id = ?", [id], (err, rows) => {
-      if (err) return res.status(500).json({ message: "DB error", err });
-      if (!rows.length) return res.status(404).json({ message: "Not found" });
+  const mediaFiles = req.files || [];
 
-      const existing = rows[0];
-      let updateFields = [];
-      let params = [];
+  const existingMediaArray = Array.isArray(existingMedia)
+    ? existingMedia
+    : [existingMedia];
 
-      const fields = { productCategory, subCategaryname, price, material, sku, brand, description, gender };
-      for (const [key, value] of Object.entries(fields)) {
-        if (value !== undefined && value !== null && value !== "") {
-          updateFields.push(`${key} = ?`);
-          params.push(value);
+  // Update text fields
+  const sql = `
+    UPDATE subcategories SET
+    productCategory=?,
+    subCategaryname=?,
+    price=?,
+    material=?,
+    sku=?,
+    brand=?,
+    description=?,
+    gender=?
+    WHERE id=?
+  `;
+
+  db.query(
+    sql,
+    [productCategory, subCategaryname, price, material, sku, brand, description, gender, id],
+    () => {
+
+      //  Get old media from DB
+      db.query(
+        "SELECT media_url FROM subcategory_media WHERE subcategory_id=?",
+        [id],
+        (err, oldMedia) => {
+
+          const oldUrls = oldMedia.map(m => m.media_url);
+
+          //  Delete only removed files
+          oldUrls.forEach(url => {
+            if (!existingMediaArray.includes(url)) {
+              const p = path.join(process.cwd(), url);
+              if (fs.existsSync(p)) fs.unlinkSync(p);
+            }
+          });
+
+          //  Clear media table
+          db.query(
+            "DELETE FROM subcategory_media WHERE subcategory_id=?",
+            [id],
+            () => {
+
+              //  Re-insert old media in new order
+              existingMediaArray.forEach((url, index) => {
+                db.query(
+                  "INSERT INTO subcategory_media (subcategory_id, media_url, media_order) VALUES (?, ?, ?)",
+                  [id, url, index + 1]
+                );
+              });
+
+              //  Insert new files after old ones
+              mediaFiles.forEach((file, i) => {
+                const url = `/uploads/${file.filename}`;
+                db.query(
+                  "INSERT INTO subcategory_media (subcategory_id, media_url, media_order) VALUES (?, ?, ?)",
+                  [id, url, existingMediaArray.length + i + 1]
+                );
+              });
+
+              res.json({ message: "Updated successfully" });
+            }
+          );
         }
-      }
-
-      ["image_1", "image_2", "image_3", "image_4"].forEach((imgKey) => {
-        if (files[imgKey]) {
-          const newUrl = `/uploads/${files[imgKey][0].filename}`;
-          updateFields.push(`${imgKey} = ?`);
-          params.push(newUrl);
-
-          // Delete old file
-          const oldPath = path.join(process.cwd(), existing[imgKey] || "");
-          if (fs.existsSync(oldPath)) fs.unlinkSync(oldPath);
-        }
-      });
-
-      if (!updateFields.length) return res.status(400).json({ message: "Nothing to update" });
-
-      const sql = `UPDATE subcategories SET ${updateFields.join(", ")} WHERE id = ?`;
-      params.push(id);
-
-      db.query(sql, params, (err) => {
-        if (err) return res.status(500).json({ message: "DB error", err });
-
-        db.query("SELECT * FROM subcategories WHERE id = ?", [id], (err, updatedRows) => {
-          if (err || !updatedRows.length) return res.status(200).json({ message: "Updated but fetch failed" });
-
-          io.emit("subCategoryUpdated", updatedRows[0]);
-          res.json({ message: "Updated successfully", updated: updatedRows[0] });
-        });
-      });
-    });
-  } catch (err) {
-    res.status(500).json({ message: "Server error", err });
-  }
+      );
+    }
+  );
 };
 
-// 🔴 Delete SubCategory
+
+
+
+//  Delete SubCategory
 export const deleteSubCategory = (req, res) => {
   const { id } = req.params;
 
-  db.query("SELECT * FROM subcategories WHERE id = ?", [id], (err, rows) => {
-    if (err) return res.status(500).json({ message: "DB error", err });
-    if (!rows.length) return res.status(404).json({ message: "Not found" });
-
-    const existing = rows[0];
-    ["image_1", "image_2", "image_3", "image_4"].forEach((imgKey) => {
-      const oldPath = path.join(process.cwd(), existing[imgKey] || "");
-      if (fs.existsSync(oldPath)) fs.unlinkSync(oldPath);
-    });
-
-    db.query("DELETE FROM subcategories WHERE id = ?", [id], (err) => {
+  //  Get all media files for this subcategory
+  db.query(
+    "SELECT media_url FROM subcategory_media WHERE subcategory_id = ?",
+    [id],
+    (err, mediaRows) => {
       if (err) return res.status(500).json({ message: "DB error", err });
-      io.emit("subCategoryDeleted", id);
-      res.json({ message: "Deleted successfully" });
-    });
-  });
+
+      //  Delete subcategory first (DB integrity)
+      db.query("DELETE FROM subcategories WHERE id = ?", [id], (err) => {
+        if (err) return res.status(500).json({ message: "DB error", err });
+
+        //  Delete media rows
+        db.query(
+          "DELETE FROM subcategory_media WHERE subcategory_id = ?",
+          [id],
+          () => {
+            //  Delete files from disk AFTER DB success
+            mediaRows.forEach((m) => {
+              const fullPath = path.join(process.cwd(), m.media_url);
+              if (fs.existsSync(fullPath)) {
+                fs.unlink(fullPath, (err) => {
+                  if (err)
+                    console.error("Failed to delete file:", fullPath, err);
+                });
+              }
+            });
+
+            io.emit("subCategoryDeleted", id);
+            res.json({ message: "Deleted successfully" });
+          }
+        );
+      });
+    }
+  );
 };
 
-// ✅ CKEditor image upload
+
+
+//  CKEditor image upload
 export const uploadEditorImage = (req, res) => {
   if (!req.file) return res.status(400).json({ message: "No image uploaded" });
   res.json({ default: `/uploads/${req.file.filename}` });

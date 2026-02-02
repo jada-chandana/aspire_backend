@@ -1,153 +1,121 @@
 import axios from "axios";
-import crypto from "crypto";
 import db from "../db.js";
+import { getPhonePeAccessToken } from "../utils/phonepeToken.js";
 
-// 1 CREATE PHONEPE PAYMENT
-export const createPhonePePayment = (req, res) => {
+// promise helper
+const query = (sql, params) => db.promise().query(sql, params);
+
+// ---------------- CREATE PHONEPE PAYMENT ----------------
+export const createPhonePePayment = async (req, res) => {
   try {
     const userId = req.user.id;
     const { amount, orderId } = req.body;
 
-    if (!amount || amount <= 0 || !orderId) {
-      return res.status(400).json({
-        success: false,
-        message: "Invalid amount or missing orderId",
-      });
+    console.log("🧾 Payment Request:", { userId, amount, orderId });
+
+    if (!amount || !orderId) {
+      return res.status(400).json({ success: false, message: "Invalid data" });
     }
 
     const merchantTransactionId = `TXN_${Date.now()}`;
 
-    // 1 Save transaction
-    db.query(
-      `INSERT INTO phonepe_transactions 
+    // 1️⃣ Save transaction
+    await query(
+      `INSERT INTO phonepe_transactions
        (userId, orderId, merchantTransactionId, amount, status)
        VALUES (?, ?, ?, ?, 'PENDING')`,
-      [userId, orderId, merchantTransactionId, amount],
-      async (err) => {
-        if (err) {
-          console.error("❌ DB Insert Error:", err);
-          return res.status(500).json({
-            success: false,
-            message: "Failed to save transaction",
-          });
-        }
+      [userId, orderId, merchantTransactionId, amount]
+    );
 
-        try {
-          // 2 Prepare PhonePe payload
-          const payload = {
-            merchantId: process.env.PHONEPE_MERCHANT_ID,
-            merchantTransactionId,
-            merchantUserId: `USER_${userId}`,
-            amount: amount * 100, // Paise
-            redirectUrl: process.env.PHONEPE_REDIRECT_URL,
-            redirectMode: "POST",
-            callbackUrl: process.env.PHONEPE_CALLBACK_URL,
-            paymentInstrument: { type: "PAY_PAGE" },
-          };
+    console.log("✅ Transaction saved:", merchantTransactionId);
 
-          const base64Payload = Buffer.from(
-            JSON.stringify(payload)
-          ).toString("base64");
+    // 2️⃣ OAuth token
+    const accessToken = await getPhonePeAccessToken();
 
-          const stringToHash =
-            base64Payload + "/pg/v1/pay" + process.env.PHONEPE_SALT_KEY;
+    // 3️⃣ PhonePe payload (v2)
+    const payload = {
+      merchantId: process.env.PHONEPE_MERCHANT_ID,
+      merchantTransactionId,
+      merchantUserId: `USER_${userId}`,
+      amount: Math.round(amount * 100), // paise
+      callbackUrl: process.env.PHONEPE_CALLBACK_URL,
+      paymentInstrument: {
+        type: "PAY_PAGE",
+      },
+    };
 
-          const checksum =
-            crypto.createHash("sha256").update(stringToHash).digest("hex") +
-            "###" +
-            process.env.PHONEPE_SALT_INDEX;
+    console.log("📤 PhonePe Payload:", payload);
 
-          const response = await axios.post(
-            "https://api.phonepe.com/apis/hermes/pg/v1/pay",
-            { request: base64Payload },
-            {
-              headers: {
-                "Content-Type": "application/json",
-                "X-VERIFY": checksum,
-              },
-            }
-          );
-
-          return res.json({
-            success: true,
-            paymentUrl:
-              response.data.data.instrumentResponse.redirectInfo.url,
-            merchantTransactionId,
-          });
-        } catch (apiErr) {
-          console.error("❌ PhonePe API Error:", apiErr.response?.data || apiErr);
-          return res.status(500).json({
-            success: false,
-            message: "PhonePe payment initiation failed",
-          });
-        }
+    // 4️⃣ Call PhonePe
+    const response = await axios.post(
+      process.env.PHONEPE_PAY_URL,
+      payload,
+      {
+        headers: {
+          Authorization: `Bearer ${accessToken}`,
+          "Content-Type": "application/json",
+        },
       }
     );
+
+    console.log("📩 PhonePe Response:", response.data);
+
+    const redirectUrl =
+      response.data?.data?.instrumentResponse?.redirectInfo?.url;
+
+    if (!redirectUrl) {
+      throw new Error("Invalid PhonePe response");
+    }
+
+    return res.json({
+      success: true,
+      paymentUrl: redirectUrl,
+      merchantTransactionId,
+      merchantId: process.env.PHONEPE_MERCHANT_ID,
+    });
   } catch (err) {
-    console.error("❌ PhonePe Payment Fatal Error:", err);
+    console.error("❌ PhonePe Pay Error:", err.response?.data || err);
     return res.status(500).json({
       success: false,
-      message: "Server error",
+      message: "PhonePe payment initiation failed",
     });
   }
 };
 
-
-// 2 PHONEPE CALLBACK
-export const phonePeCallback = (req, res) => {
+// ---------------- PHONEPE CALLBACK ----------------
+export const phonePeCallback = async (req, res) => {
   try {
-    const { response } = req.body;
+    console.log("📩 CALLBACK BODY:", JSON.stringify(req.body));
 
-    if (!response) return res.status(400).send("Invalid callback");
+    const data = req.body?.data;
+    if (!data) return res.status(200).send("NO DATA");
 
-    const decoded = JSON.parse(
-      Buffer.from(response, "base64").toString("utf8")
-    );
-
-    console.log("📩 PhonePe Callback Decoded:", decoded);
-
-    const { merchantTransactionId, state } = decoded.data;
-
+    const { merchantTransactionId, state } = data;
     const paymentStatus = state === "COMPLETED" ? "PAID" : "FAILED";
 
-    //  UPDATE TRANSACTION
-    db.query(
-      `UPDATE phonepe_transactions 
-       SET status = ? 
-       WHERE merchantTransactionId = ?`,
-      [paymentStatus, merchantTransactionId],
-      (err) => {
-        if (err) {
-          console.error("❌ Transaction Update Error:", err);
-          return res.status(500).send("ERROR");
-        }
+    console.log("📝 Payment Status:", paymentStatus);
 
-        //  UPDATE ORDER
-        db.query(
-          `UPDATE orders 
-           SET paymentStatus = ?, paymentMethod = 'PHONEPE'
-           WHERE id = (
-             SELECT orderId FROM phonepe_transactions 
-             WHERE merchantTransactionId = ?
-           )`,
-          [paymentStatus, merchantTransactionId],
-          (err2) => {
-            if (err2) {
-              console.error("❌ Order Update Error:", err2);
-              return res.status(500).send("ERROR");
-            }
-
-            return res.status(200).send("OK");
-          }
-        );
-      }
+    // update transaction
+    await query(
+      `UPDATE phonepe_transactions SET status=? WHERE merchantTransactionId=?`,
+      [paymentStatus, merchantTransactionId]
     );
+
+    // update order
+    await query(
+      `UPDATE orders
+       SET paymentStatus=?, paymentMethod='PHONEPE'
+       WHERE id=(
+         SELECT orderId FROM phonepe_transactions
+         WHERE merchantTransactionId=?
+       )`,
+      [paymentStatus, merchantTransactionId]
+    );
+
+    console.log("✅ Payment updated:", merchantTransactionId);
+    res.status(200).send("OK");
   } catch (err) {
-    console.error("❌ Callback Fatal Error:", err);
-    return res.status(500).send("ERROR");
+    console.error("❌ CALLBACK ERROR:", err);
+    res.status(500).send("ERROR");
   }
-};
-export const phonePeRedirect = (req, res) => {
-  // Deep link back to app
-  res.redirect("aspirebrand://payment-status");
 };

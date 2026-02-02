@@ -10,32 +10,23 @@ import {
 
 const router = express.Router();
 
-// ------------------ 4 images upload ------------------
 router.post(
   "/",
-  upload.fields([
-    { name: "image_1", maxCount: 1 },
-    { name: "image_2", maxCount: 1 },
-    { name: "image_3", maxCount: 1 },
-    { name: "image_4", maxCount: 1 },
-  ]),
+  upload.array("media", 10),
   addSubCategory
+);
+
+router.put(
+  "/:id",
+  upload.array("media", 10),
+  updateSubCategory
 );
 
 // ------------------ Get all ------------------
 router.get("/", getSubCategories);
 
 // ------------------ Update ------------------
-router.put(
-  "/:id",
-  upload.fields([
-    { name: "image_1", maxCount: 1 },
-    { name: "image_2", maxCount: 1 },
-    { name: "image_3", maxCount: 1 },
-    { name: "image_4", maxCount: 1 },
-  ]),
-  updateSubCategory
-);
+
 
 // ------------------ Delete -----------------------
 router.delete("/:id", deleteSubCategory);
