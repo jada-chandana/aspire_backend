@@ -1,14 +1,21 @@
 import express from "express";
 import {
-  createPhonePePayment,
- 
+  createPhonePeOrder,
   phonePeCallback,
 } from "../controllers/phonepeController.js";
-import { verifyToken }   from "../middleware/authMiddleware.js";
+import { verifyToken } from "../middleware/authMiddleware.js";
 
 const router = express.Router();
 
-router.post("/create-payment", verifyToken, createPhonePePayment);
+/**
+ * CREATE ORDER TOKEN (Mobile SDK)
+ * Frontend → Backend → PhonePe
+ */
+router.post("/create-order", verifyToken, createPhonePeOrder);
+
+/**
+ * CALLBACK (PhonePe → Backend)
+ */
 router.post("/callback", phonePeCallback);
 
 export default router;
