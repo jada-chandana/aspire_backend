@@ -35,7 +35,8 @@ io = new Server(server, {
       "https://abs-admin-dashboard-frontend.vercel.app",
       "https://jewellery.aspireths.com",
       "https://aspire-brand-store-website.vercel.app",
-      "https://www.aspirebrand.store"
+      "https://www.aspirebrand.store",
+      "https://admin.aspireths.com"
     ],
     credentials: true,
     methods: ["GET", "POST"],
@@ -63,7 +64,8 @@ app.use(
       "https://abs-admin-dashboard-frontend.vercel.app",
       "https://jewellery.aspireths.com",
       "https://aspire-brand-store-website.vercel.app",
-      "https://www.aspirebrand.store"
+      "https://www.aspirebrand.store",
+      "https://admin.aspireths.com"
     ],
     credentials: true,
     methods: ["GET", "POST", "PUT", "DELETE", "OPTIONS"],
