@@ -1,43 +1,34 @@
-import axios from "axios";
-import qs from "qs";
+const axios = require("axios");
 
 let cachedToken = null;
 let tokenExpiry = 0;
 
-export const getPhonePeAccessToken = async () => {
-  try {
-    // Reuse token if valid
-    if (cachedToken && Date.now() < tokenExpiry) {
-      return cachedToken;
-    }
+exports.getPhonePeToken = async () => {
+  const now = Math.floor(Date.now() / 1000);
 
-    const payload = qs.stringify({
-      client_id: process.env.PHONEPE_CLIENT_ID,
-      client_secret: process.env.PHONEPE_CLIENT_SECRET,
-      grant_type: "client_credentials",
-    });
-
-    const response = await axios.post(
-      process.env.PHONEPE_AUTH_URL,
-      payload,
-      {
-        headers: {
-          "Content-Type": "application/x-www-form-urlencoded",
-        },
-      }
-    );
-
-    cachedToken = response.data.access_token;
-    tokenExpiry = Date.now() + response.data.expires_in * 1000;
-
-    console.log("🔑 PhonePe Access Token Generated");
-
+  if (cachedToken && now < tokenExpiry - 60) {
     return cachedToken;
-  } catch (error) {
-    console.error(
-      "❌ PHONEPE TOKEN ERROR:",
-      error.response?.data || error.message
-    );
-    throw new Error("Unable to generate PhonePe access token");
   }
+
+  const body = new URLSearchParams({
+    client_id: process.env.PHONEPE_CLIENT_ID,
+    client_secret: process.env.PHONEPE_CLIENT_SECRET,
+    client_version: 1,
+    grant_type: "client_credentials",
+  }).toString();
+
+  const res = await axios.post(
+    "https://api-preprod.phonepe.com/apis/pg-sandbox/v1/oauth/token",
+    body,
+    {
+      headers: {
+        "Content-Type": "application/x-www-form-urlencoded",
+      },
+    }
+  );
+
+  cachedToken = res.data.access_token;
+  tokenExpiry = res.data.expires_at;
+
+  return cachedToken;
 };

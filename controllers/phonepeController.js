@@ -1,121 +1,129 @@
+// controllers/phonepeController.js
 import axios from "axios";
 import db from "../db.js";
-import { getPhonePeAccessToken } from "../utils/phonepeToken.js";
 
-const query = (sql, params) => db.promise().query(sql, params);
+export const startPhonePePayment = async (req, res) => {
+  console.log("\n================ PHONEPE V2 START ================");
 
-// =================================================
-// CREATE ORDER TOKEN (MOBILE SDK)
-// =================================================
-export const createPhonePeOrder = async (req, res) => {
   try {
-    const userId = req.user.id;
-    const { amount, dbOrderId } = req.body;
+    // 🔹 BASIC REQUEST LOGS
+    console.log("User from token:", req.user);
+    console.log("Request body:", req.body);
 
-    console.log("🧾 SDK CREATE ORDER REQUEST:", {
-      userId,
-      amount,
-      dbOrderId,
-    });
+    const userId = req.user?.id;
+    const { orderId, amount } = req.body;
 
-    if (!amount || !dbOrderId) {
+    if (!userId || !orderId || !amount) {
+      console.error("❌ Missing required fields", {
+        userId,
+        orderId,
+        amount,
+      });
       return res.status(400).json({
         success: false,
-        message: "amount or dbOrderId missing",
+        message: "Missing orderId / amount / user",
       });
     }
 
-    // ✅ PhonePe requires UNIQUE merchantOrderId
-    const merchantOrderId = `TXN_${dbOrderId}_${Date.now()}`;
+    const merchantTransactionId = "TXN_" + Date.now();
+    console.log("Generated merchantTransactionId:", merchantTransactionId);
 
-    // Save transaction
-    await query(
-      `INSERT INTO phonepe_transactions
-       (userId, orderId, merchantOrderId, amount, status)
-       VALUES (?, ?, ?, ?, 'PENDING')`,
-      [userId, dbOrderId, merchantOrderId, amount]
-    );
+    // 🔹 UPDATE ORDER (CALLBACK STYLE — FIXED)
+    console.log("Updating order in DB...");
 
-    const accessToken = await getPhonePeAccessToken();
+    db.query(
+      `UPDATE orders
+       SET paymentMethod='ONLINE',
+           paymentStatus='PENDING',
+           razorpayOrderId=?
+       WHERE id=? AND user_id=?`,
+      [merchantTransactionId, orderId, userId],
+      async (err, result) => {
+        if (err) {
+          console.error("❌ DB Update Error:", err);
+          return res.status(500).json({
+            success: false,
+            message: "Database update failed",
+          });
+        }
 
-    // ✅ SDK ORDER API (JSON, NOT form-encoded)
-    const payload = {
-      merchantOrderId,
-      amount: Math.round(amount * 100), // paise
-      expireAfter: 1200,
-      metaInfo: {
-        udf1: `order_${dbOrderId}`,
-      },
-      paymentFlow: {
-        type: "PG_CHECKOUT",
-      },
-    };
+        console.log("✅ Order updated successfully:", result);
 
-    const response = await axios.post(
-      "https://api.phonepe.com/apis/pg/checkout/v2/sdk/order",
-      payload,
-      {
-        headers: {
-          Authorization: `Bearer ${accessToken}`,
-          "Content-Type": "application/json",
-          Accept: "application/json",
-        },
+        try {
+          // 🔹 1. FETCH OAUTH TOKEN (V2)
+          console.log("Fetching PhonePe OAuth token...");
+          console.log("Client ID:", process.env.PHONEPE_CLIENT_ID);
+          console.log("Merchant ID:", process.env.PHONEPE_MERCHANT_ID);
+
+          const tokenRes = await axios.post(
+            "https://api-preprod.phonepe.com/apis/pg-sandbox/v1/oauth/token",
+            new URLSearchParams({
+              client_id: process.env.PHONEPE_CLIENT_ID,
+              client_secret: process.env.PHONEPE_CLIENT_SECRET,
+              client_version: 1,
+              grant_type: "client_credentials",
+            }),
+            {
+              headers: {
+                "Content-Type": "application/x-www-form-urlencoded",
+              },
+            }
+          );
+
+          console.log("OAuth token response:", tokenRes.data);
+
+          const accessToken = tokenRes.data?.access_token;
+          if (!accessToken) {
+            console.error("❌ Access token missing");
+            throw new Error("Failed to fetch access token");
+          }
+
+          // 🔹 2. CREATE PHONEPE PAYLOAD (V2)
+          const payload = {
+            merchantId: process.env.PHONEPE_MERCHANT_ID, // MID
+            merchantTransactionId,
+            merchantUserId: String(userId),
+            amount: amount * 100, // paise
+            redirectUrl: "https://agmall.com/api/phonepe/callback",
+            redirectMode: "POST",
+            paymentInstrument: {
+              type: "PAY_PAGE",
+            },
+          };
+
+          console.log("✅ Final PhonePe Payload (OBJECT):");
+          console.log(JSON.stringify(payload, null, 2));
+
+          console.log("================ PHONEPE V2 END =================\n");
+
+          // 🔹 SEND OBJECT TO APP
+          return res.json({
+            success: true,
+            payload, // ✅ JSON OBJECT
+            merchantTransactionId,
+          });
+
+        } catch (apiErr) {
+          console.error("\n❌ PHONEPE V2 API ERROR ❌");
+          if (apiErr.response) {
+            console.error("Status:", apiErr.response.status);
+            console.error("Data:", apiErr.response.data);
+          } else {
+            console.error(apiErr);
+          }
+
+          return res.status(500).json({
+            success: false,
+            message: "PhonePe OAuth / payload creation failed",
+          });
+        }
       }
     );
-
-    console.log("📩 SDK ORDER RESPONSE:", response.data);
-
-    return res.json({
-      success: true,
-      merchantOrderId,
-      orderToken: response.data.data.orderToken,
-    });
   } catch (err) {
-    console.error(
-      "❌ CREATE ORDER TOKEN ERROR:",
-      err.response?.data || err
-    );
-    res.status(500).json({
+    console.error("\n❌ PHONEPE V2 ERROR ❌", err);
+    return res.status(500).json({
       success: false,
-      message: "PhonePe SDK order creation failed",
+      message: "PhonePe payment init failed",
     });
-  }
-  };
-
-
-
-// =================================================
-// CALLBACK (MOBILE SDK)
-// =================================================
-export const phonePeCallback = async (req, res) => {
-  try {
-    console.log("📩 PHONEPE CALLBACK:", JSON.stringify(req.body));
-
-    const data = req.body?.data;
-    if (!data) return res.status(200).send("NO DATA");
-
-    const { merchantOrderId, state } = data;
-    const paymentStatus = state === "COMPLETED" ? "PAID" : "FAILED";
-
-    await query(
-      `UPDATE phonepe_transactions SET status=? WHERE merchantOrderId=?`,
-      [paymentStatus, merchantOrderId]
-    );
-
-    await query(
-      `UPDATE orders
-       SET paymentStatus=?, paymentMethod='PHONEPE'
-       WHERE id=(
-         SELECT orderId FROM phonepe_transactions
-         WHERE merchantOrderId=?
-       )`,
-      [paymentStatus, merchantOrderId]
-    );
-
-    console.log("✅ PAYMENT UPDATED:", merchantOrderId, paymentStatus);
-    res.status(200).send("OK");
-  } catch (err) {
-    console.error("❌ CALLBACK ERROR:", err);
-    res.status(500).send("ERROR");
   }
 };
