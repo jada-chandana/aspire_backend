@@ -36,6 +36,7 @@ io = new Server(server, {
       "https://jewellery.aspireths.com",
       "https://aspire-brand-store-website.vercel.app",
       "https://www.aspirebrand.store",
+      "https://aspirebrand.store",
       "https://admin.aspireths.com"
     ],
     credentials: true,
@@ -65,6 +66,7 @@ app.use(
       "https://jewellery.aspireths.com",
       "https://aspire-brand-store-website.vercel.app",
       "https://www.aspirebrand.store",
+      "https://aspirebrand.store",
       "https://admin.aspireths.com"
     ],
     credentials: true,
