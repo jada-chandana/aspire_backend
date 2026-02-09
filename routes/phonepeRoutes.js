@@ -1,10 +1,9 @@
 import express from "express";
-import { startPhonePePayment } from "../controllers/phonepeController.js";
+import { createPhonePeOrder } from "../controllers/phonepeController.js";
 import authMiddleware from "../middleware/authMiddleware.js";
 
 const router = express.Router();
 
-router.post("/start", authMiddleware, startPhonePePayment);
-// router.post("/callback", phonePeCallback);
+router.post("/pay", authMiddleware, createPhonePeOrder);
 
 export default router;

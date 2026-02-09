@@ -1,129 +1,83 @@
-// controllers/phonepeController.js
 import axios from "axios";
-import db from "../db.js";
+import { getCachedPhonePeToken } from "../utils/phonepeTokenCache.js";
 
-export const startPhonePePayment = async (req, res) => {
-  console.log("\n================ PHONEPE V2 START ================");
-
+export const createPhonePeOrder = async (req, res) => {
   try {
-    // 🔹 BASIC REQUEST LOGS
-    console.log("User from token:", req.user);
-    console.log("Request body:", req.body);
+    const { amount } = req.body;
 
-    const userId = req.user?.id;
-    const { orderId, amount } = req.body;
-
-    if (!userId || !orderId || !amount) {
-      console.error("❌ Missing required fields", {
-        userId,
-        orderId,
-        amount,
-      });
+    if (!amount || amount <= 0) {
       return res.status(400).json({
         success: false,
-        message: "Missing orderId / amount / user",
+        message: "Invalid amount",
       });
     }
 
-    const merchantTransactionId = "TXN_" + Date.now();
-    console.log("Generated merchantTransactionId:", merchantTransactionId);
+    // 🔐 Get cached OAuth token
+    const accessToken = await getCachedPhonePeToken();
 
-    // 🔹 UPDATE ORDER (CALLBACK STYLE — FIXED)
-    console.log("Updating order in DB...");
+    // 🧾 Generate IDs
+    const merchantTransactionId = `TXN_${Date.now()}`;
+    const merchantOrderId = `ORD_${Date.now()}`;
 
-    db.query(
-      `UPDATE orders
-       SET paymentMethod='ONLINE',
-           paymentStatus='PENDING',
-           razorpayOrderId=?
-       WHERE id=? AND user_id=?`,
-      [merchantTransactionId, orderId, userId],
-      async (err, result) => {
-        if (err) {
-          console.error("❌ DB Update Error:", err);
-          return res.status(500).json({
-            success: false,
-            message: "Database update failed",
-          });
-        }
+    // 📦 PhonePe request body (V2 SDK)
+    const requestBody = {
+      merchantTransactionId,
+      merchantOrderId,
+      amount: Math.round(amount * 100), // ₹ → paise
+      expireAfter: 1200,
+      metaInfo: {
+        udf1: "order",
+        udf2: "mobile",
+      },
+      paymentFlow: {
+        type: "PG_CHECKOUT",
+      },
+    };
 
-        console.log("✅ Order updated successfully:", result);
-
-        try {
-          // 🔹 1. FETCH OAUTH TOKEN (V2)
-          console.log("Fetching PhonePe OAuth token...");
-          console.log("Client ID:", process.env.PHONEPE_CLIENT_ID);
-          console.log("Merchant ID:", process.env.PHONEPE_MERCHANT_ID);
-
-          const tokenRes = await axios.post(
-            "https://api-preprod.phonepe.com/apis/pg-sandbox/v1/oauth/token",
-            new URLSearchParams({
-              client_id: process.env.PHONEPE_CLIENT_ID,
-              client_secret: process.env.PHONEPE_CLIENT_SECRET,
-              client_version: 1,
-              grant_type: "client_credentials",
-            }),
-            {
-              headers: {
-                "Content-Type": "application/x-www-form-urlencoded",
-              },
-            }
-          );
-
-          console.log("OAuth token response:", tokenRes.data);
-
-          const accessToken = tokenRes.data?.access_token;
-          if (!accessToken) {
-            console.error("❌ Access token missing");
-            throw new Error("Failed to fetch access token");
-          }
-
-          // 🔹 2. CREATE PHONEPE PAYLOAD (V2)
-          const payload = {
-            merchantId: process.env.PHONEPE_MERCHANT_ID, // MID
-            merchantTransactionId,
-            merchantUserId: String(userId),
-            amount: amount * 100, // paise
-            redirectUrl: "https://agmall.com/api/phonepe/callback",
-            redirectMode: "POST",
-            paymentInstrument: {
-              type: "PAY_PAGE",
-            },
-          };
-
-          console.log("✅ Final PhonePe Payload (OBJECT):");
-          console.log(JSON.stringify(payload, null, 2));
-
-          console.log("================ PHONEPE V2 END =================\n");
-
-          // 🔹 SEND OBJECT TO APP
-          return res.json({
-            success: true,
-            payload, // ✅ JSON OBJECT
-            merchantTransactionId,
-          });
-
-        } catch (apiErr) {
-          console.error("\n❌ PHONEPE V2 API ERROR ❌");
-          if (apiErr.response) {
-            console.error("Status:", apiErr.response.status);
-            console.error("Data:", apiErr.response.data);
-          } else {
-            console.error(apiErr);
-          }
-
-          return res.status(500).json({
-            success: false,
-            message: "PhonePe OAuth / payload creation failed",
-          });
-        }
+    // 💳 Call PhonePe SDK Order API
+    const response = await axios.post(
+      "https://api-preprod.phonepe.com/apis/pg-sandbox/checkout/v2/sdk/order",
+      requestBody,
+      {
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `O-Bearer ${accessToken}`,
+        },
       }
     );
-  } catch (err) {
-    console.error("\n❌ PHONEPE V2 ERROR ❌", err);
+
+    console.log("🔴 PHONEPE RESPONSE:", JSON.stringify(response.data, null, 2));
+
+    // ✅ PhonePe V2 SDK returns FLAT response
+    const phonePeData = response.data;
+
+    // ❌ Validate mandatory fields
+    if (!phonePeData?.orderId || !phonePeData?.token) {
+      return res.status(400).json({
+        success: false,
+        message: "Invalid PhonePe SDK response",
+        phonepe: phonePeData,
+      });
+    }
+
+    // ✅ Send response EXACTLY as frontend + SDK expect
+    return res.json({
+      success: true, // your API flag
+      orderId: phonePeData.orderId,
+      token: phonePeData.token,
+      expireAt: phonePeData.expireAt,
+      state: phonePeData.state,
+      merchantTransactionId,
+      merchantOrderId,
+    });
+
+  } catch (error) {
+    console.error("❌ PHONEPE ORDER ERROR", error?.response?.data || error);
+
     return res.status(500).json({
       success: false,
-      message: "PhonePe payment init failed",
+      message: "PhonePe order creation failed",
+      error: error?.response?.data || error.message,
     });
   }
 };
