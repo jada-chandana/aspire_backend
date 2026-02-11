@@ -5,8 +5,13 @@ import db from "../db.js";
 // PLACE ORDER (UPDATED FOR PHONEPE)
 // -----------------------------
 export const placeOrder = (req, res) => {
+  console.log("=======================================");
+  console.log("📦 PLACE ORDER API HIT");
+  console.log("📦 ORDER BODY RECEIVED:", req.body);
+
   try {
     const userId = req.user?.id;
+    console.log("👤 User ID:", userId);
 
     const {
       fullName,
@@ -16,12 +21,16 @@ export const placeOrder = (req, res) => {
       pincode,
       items,
       totalAmount,
-      paymentMethod = "COD", // COD or ONLINE
+      paymentMethod = "COD",
       merchantTransactionId = null,
       merchantOrderId = null,
       phonepeOrderId = null,
       phonepeToken = null,
     } = req.body;
+
+    console.log("💳 Payment Method:", paymentMethod);
+    console.log("💰 Total Amount:", totalAmount);
+    console.log("📦 Items Count:", items?.length);
 
     if (
       !fullName ||
@@ -32,15 +41,18 @@ export const placeOrder = (req, res) => {
       !Array.isArray(items) ||
       items.length === 0
     ) {
+      console.log("❌ Missing required fields");
       return res.status(400).json({
         success: false,
         message: "Missing required fields",
       });
     }
 
-    // ✅ BOTH COD & ONLINE start as PENDING
+    // ✅ Both COD & ONLINE start as PENDING
     const paymentStatus = "PENDING";
     const paidAt = null;
+
+    console.log("📌 Final Payment Status:", paymentStatus);
 
     const insertOrderSql = `
       INSERT INTO orders 
@@ -63,6 +75,8 @@ export const placeOrder = (req, res) => {
       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `;
 
+    console.log("📝 Inserting Order Into DB...");
+
     db.query(
       insertOrderSql,
       [
@@ -73,9 +87,9 @@ export const placeOrder = (req, res) => {
         city,
         pincode,
         totalAmount,
-        paymentMethod,       // COD or ONLINE
-        paymentStatus,       // ALWAYS PENDING
-        paidAt,              // NULL
+        paymentMethod,
+        paymentStatus,
+        paidAt,
         merchantTransactionId,
         merchantOrderId,
         phonepeOrderId,
@@ -83,11 +97,16 @@ export const placeOrder = (req, res) => {
       ],
       (err, orderResult) => {
         if (err) {
-          console.error("Order insert error:", err);
-          return res.status(500).json({ success: false });
+          console.error("❌ Order insert error:", err);
+          return res.status(500).json({
+            success: false,
+            error: err.message,
+          });
         }
 
         const orderId = orderResult.insertId;
+        console.log("✅ Order Inserted Successfully");
+        console.log("🆔 Order ID:", orderId);
 
         const values = items.map((it) => [
           orderId,
@@ -99,6 +118,9 @@ export const placeOrder = (req, res) => {
           "Pending",
         ]);
 
+        console.log("📝 Inserting Order Items...");
+        console.log("📦 Order Items Values:", values);
+
         db.query(
           `
           INSERT INTO order_items
@@ -108,9 +130,16 @@ export const placeOrder = (req, res) => {
           [values],
           (err2) => {
             if (err2) {
-              console.error("Order items insert error:", err2);
-              return res.status(500).json({ success: false });
+              console.error("❌ Order items insert error:", err2);
+              return res.status(500).json({
+                success: false,
+                error: err2.message,
+              });
             }
+
+            console.log("✅ Order Items Inserted Successfully");
+            console.log("🎉 ORDER COMPLETED");
+            console.log("=======================================");
 
             return res.json({
               success: true,
@@ -122,8 +151,11 @@ export const placeOrder = (req, res) => {
       }
     );
   } catch (error) {
-    console.error("Place order error:", error);
-    res.status(500).json({ success: false });
+    console.error("❌ Place order fatal error:", error);
+    res.status(500).json({
+      success: false,
+      error: error.message,
+    });
   }
 };
 
