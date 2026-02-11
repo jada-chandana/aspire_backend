@@ -16,8 +16,11 @@ export const placeOrder = (req, res) => {
       pincode,
       items,
       totalAmount,
-      paymentMethod = "COD",
-      merchantTransactionId = null, // 👈 PhonePe TXN ID
+      paymentMethod = "COD", // COD or ONLINE
+      merchantTransactionId = null,
+      merchantOrderId = null,
+      phonepeOrderId = null,
+      phonepeToken = null,
     } = req.body;
 
     if (
@@ -29,14 +32,15 @@ export const placeOrder = (req, res) => {
       !Array.isArray(items) ||
       items.length === 0
     ) {
-      return res
-        .status(400)
-        .json({ success: false, message: "Missing required fields" });
+      return res.status(400).json({
+        success: false,
+        message: "Missing required fields",
+      });
     }
 
-    // ✅ COD = PAID | ONLINE = PENDING
-    const paymentStatus =
-      paymentMethod === "COD" ? "PAID" : "PENDING";
+    // ✅ BOTH COD & ONLINE start as PENDING
+    const paymentStatus = "PENDING";
+    const paidAt = null;
 
     const insertOrderSql = `
       INSERT INTO orders 
@@ -50,9 +54,13 @@ export const placeOrder = (req, res) => {
         totalAmount,
         paymentMethod,
         paymentStatus,
-        razorpayOrderId
+        paidAt,
+        merchantTransactionId,
+        merchantOrderId,
+        phonepeOrderId,
+        phonepeToken
       )
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `;
 
     db.query(
@@ -65,9 +73,13 @@ export const placeOrder = (req, res) => {
         city,
         pincode,
         totalAmount,
-        paymentMethod,
-        paymentStatus,
-        merchantTransactionId, // 👈 PhonePe txn id stored here
+        paymentMethod,       // COD or ONLINE
+        paymentStatus,       // ALWAYS PENDING
+        paidAt,              // NULL
+        merchantTransactionId,
+        merchantOrderId,
+        phonepeOrderId,
+        phonepeToken,
       ],
       (err, orderResult) => {
         if (err) {
@@ -94,11 +106,16 @@ export const placeOrder = (req, res) => {
           VALUES ?
           `,
           [values],
-          () => {
+          (err2) => {
+            if (err2) {
+              console.error("Order items insert error:", err2);
+              return res.status(500).json({ success: false });
+            }
+
             return res.json({
               success: true,
               orderId,
-              paymentStatus,
+              paymentStatus: "PENDING",
             });
           }
         );
@@ -109,6 +126,8 @@ export const placeOrder = (req, res) => {
     res.status(500).json({ success: false });
   }
 };
+
+
 
 
 // controllers/orderController.js

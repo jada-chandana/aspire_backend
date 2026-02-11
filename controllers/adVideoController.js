@@ -22,46 +22,37 @@ export const upload = multer({ storage });
 
 export const uploadAdVideos = multer({
   storage,
-  limits: { files: 5 }, // max 5
   fileFilter: (req, file, cb) => {
     if (file.mimetype.startsWith("video/")) cb(null, true);
     else cb(new Error("Only videos allowed"), false);
   },
 });
 
+
 export const addAdVideos = (req, res) => {
   const videos = req.files || [];
 
-  if (!videos.length)
+  if (!videos.length) {
     return res.status(400).json({ message: "Upload at least 1 video" });
+  }
 
-  // Get current count
-  db.query("SELECT COUNT(*) as count FROM ad_videos", (err, result) => {
-    const currentCount = result[0].count;
+  db.query(
+    "SELECT MAX(media_order) as maxOrder FROM ad_videos",
+    (err, rows) => {
+      let startOrder = rows[0].maxOrder || 0;
 
-    if (currentCount + videos.length > 5) {
-      return res.status(400).json({ message: "Maximum 5 videos allowed" });
+      videos.forEach((file, index) => {
+        const url = `/uploads/${file.filename}`;
+
+        db.query(
+          "INSERT INTO ad_videos (video_url, media_order) VALUES (?,?)",
+          [url, startOrder + index + 1]
+        );
+      });
+
+      res.json({ message: "Videos added successfully" });
     }
-
-    // Get current max order
-    db.query(
-      "SELECT MAX(media_order) as maxOrder FROM ad_videos",
-      (err, rows) => {
-        let startOrder = rows[0].maxOrder || 0;
-
-        videos.forEach((file, index) => {
-          const url = `/uploads/${file.filename}`;
-
-          db.query(
-            "INSERT INTO ad_videos (video_url, media_order) VALUES (?,?)",
-            [url, startOrder + index + 1]
-          );
-        });
-
-        res.json({ message: "Videos added successfully" });
-      }
-    );
-  });
+  );
 };
 
 export const getAdVideos = (req, res) => {
