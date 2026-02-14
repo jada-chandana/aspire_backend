@@ -40,7 +40,7 @@ export const createPhonePeOrder = async (req, res) => {
 
     // Create PhonePe Order
     const response = await axios.post(
-      "https://api-preprod.phonepe.com/apis/pg-sandbox/checkout/v2/sdk/order",
+      "https://api.phonepe.com/apis/identity-manager/checkout/v2/sdk/order",
       {
         merchantTransactionId,
         merchantOrderId,
@@ -171,7 +171,7 @@ export const verifyPhonePePayment = async (req, res) => {
 
     // Call PhonePe Status API (CORRECT ENDPOINT)
     const response = await axios.get(
-      `https://api-preprod.phonepe.com/apis/pg-sandbox/checkout/v2/order/${merchantOrderId}/status?details=false&errorContext=true`,
+      `https://api.phonepe.com/apis/identity-manager/checkout/v2/order/${merchantOrderId}/status?details=false&errorContext=true`,
       {
         headers: {
           "Content-Type": "application/json",
