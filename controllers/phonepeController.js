@@ -2,9 +2,15 @@ import axios from "axios";
 import db from "../db.js";
 import { getCachedPhonePeToken } from "../utils/phonepeTokenCache.js";
 
+/* ======================================================
+   CREATE PHONEPE ORDER
+====================================================== */
 export const createPhonePeOrder = async (req, res) => {
   try {
+    console.log("🟢 ===== CREATE PHONEPE ORDER START =====");
+
     const userId = req.user?.id;
+
     const {
       amount,
       fullName,
@@ -22,15 +28,17 @@ export const createPhonePeOrder = async (req, res) => {
       });
     }
 
-    // 🔐 Get OAuth token
     const accessToken = await getCachedPhonePeToken();
     if (!accessToken) throw new Error("OAuth token missing");
 
-    // 🧾 Generate IDs
+    // Generate IDs
     const merchantTransactionId = `TXN_${Date.now()}`;
     const merchantOrderId = `ORD_${Date.now()}`;
 
-    // 📦 Call PhonePe API
+    console.log("🧾 merchantTransactionId:", merchantTransactionId);
+    console.log("🧾 merchantOrderId:", merchantOrderId);
+
+    // Create PhonePe Order
     const response = await axios.post(
       "https://api-preprod.phonepe.com/apis/pg-sandbox/checkout/v2/sdk/order",
       {
@@ -57,7 +65,7 @@ export const createPhonePeOrder = async (req, res) => {
       });
     }
 
-    // ✅ INSERT ORDER BEFORE REDIRECT
+    // Insert Order in DB
     const insertOrderSql = `
       INSERT INTO orders
       (
@@ -91,15 +99,14 @@ export const createPhonePeOrder = async (req, res) => {
       ],
       (err, result) => {
         if (err) {
-          console.error("Order insert error:", err);
+          console.error("❌ Order insert error:", err);
           return res.status(500).json({ success: false });
         }
 
-        const orderId = result.insertId;
+        const orderDbId = result.insertId;
 
-        // Insert items
         const values = items.map((it) => [
-          orderId,
+          orderDbId,
           it.id,
           it.name,
           it.price,
@@ -114,48 +121,119 @@ export const createPhonePeOrder = async (req, res) => {
           (orderId, productId, productName, price, quantity, imageUrl, itemStatus)
           VALUES ?
           `,
-          [values]
-        );
+          [values],
+          (err2) => {
+            if (err2) console.error("❌ Order items insert error:", err2);
 
-        return res.json({
-          success: true,
-          orderId: phonePeData.orderId,
-          token: phonePeData.token,
-          merchantTransactionId,
-        });
+            console.log("🟢 ===== CREATE PHONEPE ORDER END =====");
+
+            return res.json({
+              success: true,
+              phonePeOrderId: phonePeData.orderId,
+              token: phonePeData.token,
+              merchantTransactionId,
+              merchantOrderId,
+            });
+          }
+        );
       }
     );
   } catch (error) {
-    console.error("PhonePe order error:", error);
+    console.error("🔥 PhonePe order error:", error.response?.data || error.message);
     return res.status(500).json({
       success: false,
       message: "PhonePe order failed",
     });
   }
 };
-export const updatePaymentSuccess = (req, res) => {
-  const { merchantTransactionId } = req.body;
 
-  if (!merchantTransactionId) {
-    return res.status(400).json({
-      success: false,
-      message: "Transaction ID required",
-    });
-  }
 
-  const sql = `
-    UPDATE orders
-    SET paymentStatus = 'PAID',
-        paidAt = NOW()
-    WHERE merchantTransactionId = ?
-  `;
+/* ======================================================
+   VERIFY PHONEPE PAYMENT  (FIXED VERSION)
+====================================================== */
+export const verifyPhonePePayment = async (req, res) => {
+  try {
+    console.log("🟢 ===== VERIFY PHONEPE PAYMENT START =====");
 
-  db.query(sql, [merchantTransactionId], (err, result) => {
-    if (err) {
-      console.error("Payment update error:", err);
-      return res.status(500).json({ success: false });
+    const { merchantOrderId } = req.params;
+
+    if (!merchantOrderId) {
+      return res.status(400).json({
+        success: false,
+        message: "merchantOrderId required",
+      });
     }
 
-    return res.json({ success: true });
-  });
+    console.log("🔎 Checking merchantOrderId:", merchantOrderId);
+
+    const accessToken = await getCachedPhonePeToken();
+    if (!accessToken) throw new Error("OAuth token missing");
+
+    // Call PhonePe Status API (CORRECT ENDPOINT)
+    const response = await axios.get(
+      `https://api-preprod.phonepe.com/apis/pg-sandbox/checkout/v2/order/${merchantOrderId}/status?details=false&errorContext=true`,
+      {
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `O-Bearer ${accessToken}`,
+        },
+      }
+    );
+
+    console.log("🟣 PhonePe Status Raw Response:", response.data);
+
+    const phonepeData = response.data;
+
+    if (!phonepeData?.state) {
+      return res.status(400).json({
+        success: false,
+        message: "Invalid status response",
+      });
+    }
+
+    let newStatus = "PENDING";
+
+    if (phonepeData.state === "COMPLETED") {
+      newStatus = "PAID";
+    } else if (phonepeData.state === "FAILED") {
+      newStatus = "FAILED";
+    }
+
+    console.log("🟢 PhonePe State:", phonepeData.state);
+    console.log("🟢 Updating DB status to:", newStatus);
+
+    const sql = `
+      UPDATE orders
+      SET paymentStatus = ?,
+          phonepeResponse = ?
+      WHERE merchantOrderId = ?
+    `;
+
+    db.query(
+      sql,
+      [newStatus, JSON.stringify(phonepeData), merchantOrderId],
+      (err) => {
+        if (err) {
+          console.error("❌ DB Update Error:", err);
+          return res.status(500).json({ success: false });
+        }
+
+        console.log("✅ Order status updated");
+        console.log("🟢 ===== VERIFY PHONEPE PAYMENT END =====");
+
+        return res.json({
+          success: true,
+          paymentStatus: newStatus,
+          phonepeState: phonepeData.state,
+        });
+      }
+    );
+
+  } catch (error) {
+    console.error("🔥 PhonePe verify error:", error.response?.data || error.message);
+    return res.status(500).json({
+      success: false,
+      message: "Payment verification failed",
+    });
+  }
 };
