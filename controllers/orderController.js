@@ -148,20 +148,19 @@ export const placeOrder = (req, res) => {
 
 // controllers/orderController.js
 export const getMyOrders = (req, res) => {
- 
-
   const userId = req.user.id;
- 
 
-  const sql = `SELECT * FROM orders WHERE user_id = ?`;
+  const sql = `
+    SELECT * FROM orders 
+    WHERE user_id = ?
+    ORDER BY id DESC
+  `;
 
   db.query(sql, [userId], (err, orders) => {
     if (err) {
       console.error("DB error:", err);
       return res.status(500).json({ success: false });
     }
-
-   
 
     if (orders.length === 0) {
       return res.json({ success: true, orders: [] });
@@ -172,8 +171,6 @@ export const getMyOrders = (req, res) => {
     const itemsSql = `SELECT * FROM order_items WHERE orderId IN (?)`;
 
     db.query(itemsSql, [orderIds], (err2, items) => {
-      
-
       const result = orders.map(o => ({
         ...o,
         items: items.filter(i => i.orderId === o.id),
@@ -183,6 +180,7 @@ export const getMyOrders = (req, res) => {
     });
   });
 };
+
 
 
 
