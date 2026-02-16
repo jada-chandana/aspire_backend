@@ -24,8 +24,6 @@ export const placeOrder = (req, res) => {
       paymentMethod = "COD",
       merchantTransactionId = null,
       merchantOrderId = null,
-      phonepeOrderId = null,
-      phonepeToken = null,
     } = req.body;
 
     console.log("💳 Payment Method:", paymentMethod);
@@ -41,18 +39,16 @@ export const placeOrder = (req, res) => {
       !Array.isArray(items) ||
       items.length === 0
     ) {
-      console.log("❌ Missing required fields");
       return res.status(400).json({
         success: false,
         message: "Missing required fields",
       });
     }
 
-    // ✅ Both COD & ONLINE start as PENDING
+    // ✅ Payment defaults
     const paymentStatus = "PENDING";
     const paidAt = null;
-
-    console.log("📌 Final Payment Status:", paymentStatus);
+    const paymentGateway = paymentMethod === "COD" ? null : "PHONEPE";
 
     const insertOrderSql = `
       INSERT INTO orders 
@@ -65,17 +61,14 @@ export const placeOrder = (req, res) => {
         pincode,
         totalAmount,
         paymentMethod,
-        paymentStatus,
-        paidAt,
+        paymentGateway,
         merchantTransactionId,
         merchantOrderId,
-        phonepeOrderId,
-        phonepeToken
+        paymentStatus,
+        paidAt
       )
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `;
-
-    console.log("📝 Inserting Order Into DB...");
 
     db.query(
       insertOrderSql,
@@ -88,12 +81,11 @@ export const placeOrder = (req, res) => {
         pincode,
         totalAmount,
         paymentMethod,
-        paymentStatus,
-        paidAt,
+        paymentGateway,
         merchantTransactionId,
         merchantOrderId,
-        phonepeOrderId,
-        phonepeToken,
+        paymentStatus,
+        paidAt,
       ],
       (err, orderResult) => {
         if (err) {
@@ -105,8 +97,6 @@ export const placeOrder = (req, res) => {
         }
 
         const orderId = orderResult.insertId;
-        console.log("✅ Order Inserted Successfully");
-        console.log("🆔 Order ID:", orderId);
 
         const values = items.map((it) => [
           orderId,
@@ -117,9 +107,6 @@ export const placeOrder = (req, res) => {
           it.imageUri,
           "Pending",
         ]);
-
-        console.log("📝 Inserting Order Items...");
-        console.log("📦 Order Items Values:", values);
 
         db.query(
           `
@@ -137,14 +124,10 @@ export const placeOrder = (req, res) => {
               });
             }
 
-            console.log("✅ Order Items Inserted Successfully");
-            console.log("🎉 ORDER COMPLETED");
-            console.log("=======================================");
-
             return res.json({
               success: true,
               orderId,
-              paymentStatus: "PENDING",
+              paymentStatus,
             });
           }
         );
@@ -158,6 +141,7 @@ export const placeOrder = (req, res) => {
     });
   }
 };
+
 
 
 
