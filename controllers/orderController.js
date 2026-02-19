@@ -205,22 +205,33 @@ export const getAllOrders = (req, res) => {
     ordersSql += ` ORDER BY createdAt DESC`;
 
     db.query(ordersSql, params, (err, orders) => {
-      if (err) return res.status(500).json({ success: false, message: "DB error" });
+      if (err) {
+        console.error("DB error:", err);
+        return res.status(500).json({ success: false, message: "DB error" });
+      }
 
-      if (orders.length === 0) return res.json({ success: true, orders: [] });
+      if (orders.length === 0) {
+        return res.json({ success: true, orders: [] });
+      }
 
       const orderIds = orders.map(o => o.id);
 
-      const itemsSql =
-        `SELECT * FROM order_items WHERE orderId IN (${orderIds.map(() => '?').join(',')})`;
+      const itemsSql = `
+        SELECT * FROM order_items 
+        WHERE orderId IN (${orderIds.map(() => "?").join(",")})
+      `;
 
       db.query(itemsSql, orderIds, (err2, itemsRows) => {
-        if (err2) return res.status(500).json({ success: false, message: "DB error" });
+        if (err2) {
+          console.error("Items DB error:", err2);
+          return res.status(500).json({ success: false, message: "DB error" });
+        }
 
-        // Group items by orderId
+        // 🔥 Group items by orderId
         const grouped = {};
         itemsRows.forEach(ir => {
-          grouped[ir.orderId] = grouped[ir.orderId] || [];
+          if (!grouped[ir.orderId]) grouped[ir.orderId] = [];
+
           grouped[ir.orderId].push({
             id: ir.id,
             productId: ir.productId,
@@ -228,32 +239,45 @@ export const getAllOrders = (req, res) => {
             price: ir.price,
             quantity: ir.quantity,
             imageUrl: ir.imageUrl,
-            itemStatus: ir.itemStatus || "Pending",  // <-- IMPORTANT
+            itemStatus: ir.itemStatus || "Pending",
           });
         });
 
-        // Final Output Format
+        // ✅ FINAL RESPONSE
         const result = orders.map(o => ({
           id: o.id,
+          orderNumber: o.orderNumber || null,
+
+          // 👤 customer
           fullName: o.fullName,
           phone: o.phone,
-          address:o.address,
-          city:o.city,
-          pincode:o.pincode,
+          address: o.address,
+          city: o.city,
+          pincode: o.pincode,
+
+          // 💰 payment
+          paymentMethod: o.paymentMethod || "COD",
+          paymentStatus: o.paymentStatus || "Pending",
+          transactionId: o.transactionId || null,
+
+          // 📦 order
           totalAmount: o.totalAmount,
           orderStatus: o.orderStatus,
           createdAt: o.createdAt,
+
+          // 🧾 items
           items: grouped[o.id] || [],
         }));
 
         return res.json({ success: true, orders: result });
       });
     });
-
   } catch (error) {
+    console.error("Server error:", error);
     return res.status(500).json({ success: false, message: "Server error" });
   }
 };
+
 
 
 // -----------------------------
@@ -264,28 +288,51 @@ export const getOrderById = (req, res) => {
     const orderId = req.params.id;
 
     const orderSql = `SELECT * FROM orders WHERE id = ?`;
+
     db.query(orderSql, [orderId], (err, orders) => {
-      if (err) return res.status(500).json({ success: false, message: "DB error" });
-      if (!orders.length) return res.status(404).json({ success: false, message: "Order not found" });
+      if (err) {
+        console.error("DB error:", err);
+        return res.status(500).json({ success: false, message: "DB error" });
+      }
+
+      if (!orders.length) {
+        return res.status(404).json({ success: false, message: "Order not found" });
+      }
 
       const order = orders[0];
 
       const itemsSql = `SELECT * FROM order_items WHERE orderId = ?`;
+
       db.query(itemsSql, [orderId], (err2, itemsRows) => {
-        if (err2) return res.status(500).json({ success: false, message: "DB error" });
+        if (err2) {
+          console.error("Items DB error:", err2);
+          return res.status(500).json({ success: false, message: "DB error" });
+        }
 
         return res.json({
           success: true,
           order: {
             id: order.id,
+            orderNumber: order.orderNumber || null,
+
+            // 👤 customer
             fullName: order.fullName,
             phone: order.phone,
             address: order.address,
             city: order.city,
             pincode: order.pincode,
+
+            // 💰 payment
+            paymentMethod: order.paymentMethod || "COD",
+            paymentStatus: order.paymentStatus || "Pending",
+            transactionId: order.transactionId || null,
+
+            // 📦 order
             totalAmount: order.totalAmount,
             orderStatus: order.orderStatus,
             createdAt: order.createdAt,
+
+            // 🧾 items
             items: itemsRows.map(ir => ({
               id: ir.id,
               productId: ir.productId,
@@ -293,16 +340,18 @@ export const getOrderById = (req, res) => {
               price: ir.price,
               quantity: ir.quantity,
               imageUrl: ir.imageUrl,
-              itemStatus: ir.itemStatus, // ✅ Added
-            }))
-          }
+              itemStatus: ir.itemStatus || "Pending",
+            })),
+          },
         });
       });
     });
   } catch (error) {
+    console.error("Server error:", error);
     return res.status(500).json({ success: false, message: "Server error" });
   }
 };
+
 
 // -----------------------------
 // UPDATE FULL ORDER STATUS
