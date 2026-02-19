@@ -13,6 +13,8 @@ import customerRegisterRoutes from "./routes/CustomerRegisterRouter.js";
 import StockRouter  from './routes/StockRouter.js';
 import bannerRouter from "./routes/BannerRouter.js";
 import phonepe from './routes/phonepeRoutes.js';
+import adVideoRotues from './routes/adVideoRoutes.js';
+import cartRoutes from "./routes/cartRoutes.js";
 
 
 dotenv.config();
@@ -91,6 +93,8 @@ app.use("/api/stock", StockRouter);
 app.use("/api/banner", bannerRouter);
 app.use("/api/orders", orderRoutes);
 app.use("/api/phonepe", phonepe);
+app.use("/api/adVideo", adVideoRotues);
+app.use("/api/cart", cartRoutes);
 
 // ----------- START SERVER -------------
 const PORT = process.env.PORT || 4000;

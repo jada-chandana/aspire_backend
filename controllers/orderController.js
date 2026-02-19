@@ -5,8 +5,13 @@ import db from "../db.js";
 // PLACE ORDER (UPDATED FOR PHONEPE)
 // -----------------------------
 export const placeOrder = (req, res) => {
+  console.log("=======================================");
+  console.log("📦 PLACE ORDER API HIT");
+  console.log("📦 ORDER BODY RECEIVED:", req.body);
+
   try {
     const userId = req.user?.id;
+    console.log("👤 User ID:", userId);
 
     const {
       fullName,
@@ -17,8 +22,15 @@ export const placeOrder = (req, res) => {
       items,
       totalAmount,
       paymentMethod = "COD",
-      merchantTransactionId = null, // 👈 PhonePe TXN ID
+      merchantTransactionId = null,
+      merchantOrderId = null,
+      phonepeOrderId = null,
+      phonepeToken = null,
     } = req.body;
+
+    console.log("💳 Payment Method:", paymentMethod);
+    console.log("💰 Total Amount:", totalAmount);
+    console.log("📦 Items Count:", items?.length);
 
     if (
       !fullName ||
@@ -29,14 +41,18 @@ export const placeOrder = (req, res) => {
       !Array.isArray(items) ||
       items.length === 0
     ) {
-      return res
-        .status(400)
-        .json({ success: false, message: "Missing required fields" });
+      console.log("❌ Missing required fields");
+      return res.status(400).json({
+        success: false,
+        message: "Missing required fields",
+      });
     }
 
-    // ✅ COD = PAID | ONLINE = PENDING
-    const paymentStatus =
-      paymentMethod === "COD" ? "PAID" : "PENDING";
+    // ✅ Both COD & ONLINE start as PENDING
+    const paymentStatus = "PENDING";
+    const paidAt = null;
+
+    console.log("📌 Final Payment Status:", paymentStatus);
 
     const insertOrderSql = `
       INSERT INTO orders 
@@ -50,10 +66,16 @@ export const placeOrder = (req, res) => {
         totalAmount,
         paymentMethod,
         paymentStatus,
-        razorpayOrderId
+        paidAt,
+        merchantTransactionId,
+        merchantOrderId,
+        phonepeOrderId,
+        phonepeToken
       )
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `;
+
+    console.log("📝 Inserting Order Into DB...");
 
     db.query(
       insertOrderSql,
@@ -67,15 +89,24 @@ export const placeOrder = (req, res) => {
         totalAmount,
         paymentMethod,
         paymentStatus,
-        merchantTransactionId, // 👈 PhonePe txn id stored here
+        paidAt,
+        merchantTransactionId,
+        merchantOrderId,
+        phonepeOrderId,
+        phonepeToken,
       ],
       (err, orderResult) => {
         if (err) {
-          console.error("Order insert error:", err);
-          return res.status(500).json({ success: false });
+          console.error("❌ Order insert error:", err);
+          return res.status(500).json({
+            success: false,
+            error: err.message,
+          });
         }
 
         const orderId = orderResult.insertId;
+        console.log("✅ Order Inserted Successfully");
+        console.log("🆔 Order ID:", orderId);
 
         const values = items.map((it) => [
           orderId,
@@ -87,6 +118,9 @@ export const placeOrder = (req, res) => {
           "Pending",
         ]);
 
+        console.log("📝 Inserting Order Items...");
+        console.log("📦 Order Items Values:", values);
+
         db.query(
           `
           INSERT INTO order_items
@@ -94,29 +128,46 @@ export const placeOrder = (req, res) => {
           VALUES ?
           `,
           [values],
-          () => {
+          (err2) => {
+            if (err2) {
+              console.error("❌ Order items insert error:", err2);
+              return res.status(500).json({
+                success: false,
+                error: err2.message,
+              });
+            }
+
+            console.log("✅ Order Items Inserted Successfully");
+            console.log("🎉 ORDER COMPLETED");
+            console.log("=======================================");
+
             return res.json({
               success: true,
               orderId,
-              paymentStatus,
+              paymentStatus: "PENDING",
             });
           }
         );
       }
     );
   } catch (error) {
-    console.error("Place order error:", error);
-    res.status(500).json({ success: false });
+    console.error("❌ Place order fatal error:", error);
+    res.status(500).json({
+      success: false,
+      error: error.message,
+    });
   }
 };
 
 
+
+
 // controllers/orderController.js
 export const getMyOrders = (req, res) => {
- 
+
 
   const userId = req.user.id;
- 
+
 
   const sql = `SELECT * FROM orders WHERE user_id = ?`;
 
@@ -126,7 +177,7 @@ export const getMyOrders = (req, res) => {
       return res.status(500).json({ success: false });
     }
 
-   
+
 
     if (orders.length === 0) {
       return res.json({ success: true, orders: [] });
@@ -137,7 +188,7 @@ export const getMyOrders = (req, res) => {
     const itemsSql = `SELECT * FROM order_items WHERE orderId IN (?)`;
 
     db.query(itemsSql, [orderIds], (err2, items) => {
-      
+
 
       const result = orders.map(o => ({
         ...o,
@@ -204,10 +255,12 @@ export const getAllOrders = (req, res) => {
           id: o.id,
           fullName: o.fullName,
           phone: o.phone,
-          address:o.address,
-          city:o.city,
-          pincode:o.pincode,
+          address: o.address,
+          city: o.city,
+          pincode: o.pincode,
           totalAmount: o.totalAmount,
+          paymentMethod: o.paymentMethod,     // ADDED
+          paymentStatus: o.paymentStatus,     // ADDED
           orderStatus: o.orderStatus,
           createdAt: o.createdAt,
           items: grouped[o.id] || [],
@@ -279,7 +332,7 @@ export const updateOrderStatus = (req, res) => {
     const orderId = req.params.id;
     const { status } = req.body;
 
-    const valid = ['Pending','Confirmed','Shipped','Delivered','Cancelled'];
+    const valid = ['Pending', 'Confirmed', 'Shipped', 'Delivered', 'Cancelled'];
     if (!status || !valid.includes(status)) {
       return res.status(400).json({ success: false, message: "Invalid status" });
     }
@@ -309,7 +362,7 @@ export const updateItemStatus = (req, res) => {
     const { orderId, itemId } = req.params;
     const { status } = req.body;
 
-    const valid = ['Pending','Confirmed','Shipped','Delivered','Cancelled'];
+    const valid = ['Pending', 'Confirmed', 'Shipped', 'Delivered', 'Cancelled'];
     if (!status || !valid.includes(status)) {
       return res.status(400).json({ success: false, message: "Invalid status" });
     }
