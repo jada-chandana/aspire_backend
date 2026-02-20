@@ -3,6 +3,8 @@ import {
   createPhonePeOrder,
   verifyPhonePePayment,
     createPhonePeOrderWeb,
+    phonePeCallback,
+    verifyPhonePePaymentWeb,
 } from "../controllers/phonepeController.js";
 import authMiddleware from "../middleware/authMiddleware.js";
 
@@ -17,5 +19,8 @@ router.get(
   authMiddleware,
   verifyPhonePePayment
 );
+
+router.post("/callback", phonePeCallback);
+router.get("/webstatus/:merchantOrderId", verifyPhonePePaymentWeb);
 
 export default router;

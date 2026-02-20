@@ -255,11 +255,10 @@ export const verifyPhonePePayment = async (req, res) => {
 
 
 export const createPhonePeOrderWeb = async (req, res) => {
+  const connection = await db.promise().getConnection();
+
   try {
-    console.log("🟢 ===== CREATE PHONEPE ORDER START =====");
-
     const userId = req.user?.id;
-
     const {
       amount,
       fullName,
@@ -270,64 +269,21 @@ export const createPhonePeOrderWeb = async (req, res) => {
       items,
     } = req.body;
 
-    if (!amount || amount <= 0) {
+    if (!amount || !items?.length) {
       return res.status(400).json({
         success: false,
-        message: "Invalid amount",
+        message: "Invalid order data",
       });
     }
 
-    const accessToken = await getCachedPhonePeToken();
-    if (!accessToken) throw new Error("OAuth token missing");
-
-    // Generate IDs
     const merchantTransactionId = `TXN_${Date.now()}`;
     const merchantOrderId = `ORD_${Date.now()}`;
 
-    console.log("🧾 merchantTransactionId:", merchantTransactionId);
-    console.log("🧾 merchantOrderId:", merchantOrderId);
+    await connection.beginTransaction();
 
-    // Create PhonePe Order
-    const response = await axios.post(
-  "https://api.phonepe.com/apis/pg/checkout/v2/pay",
-  {
-    merchantId: process.env.PHONEPE_MERCHANT_ID,
-    merchantTransactionId,
-    merchantOrderId,
-    amount: Math.round(amount * 100),
-    expireAfter: 1200,
-    metaInfo: {
-      udf1: "aspireths"
-    },
-    paymentFlow: {
-      type: "PG_CHECKOUT"
-    },
-    redirectUrl: "https://jewellery.aspireths.com/payment-success",
-    redirectMode: "REDIRECT",
-    callbackUrl: "https://jewellery.aspireths.com/api/phonepe/callback"
-  },
-  {
-    headers: {
-      "Content-Type": "application/json",
-      Authorization:` O-Bearer ${accessToken}`,
-    },
-  }
-);
-
-
-
-    const phonePeData = response.data;
-
-    if (!phonePeData?.redirectUrl) {
-      return res.status(400).json({
-        success: false,
-        message: "Invalid PhonePe response",
-      });
-    }
-
-
-    // Insert Order in DB
-    const insertOrderSql = `
+    /* INSERT ORDER */
+    const [orderResult] = await connection.query(
+      `
       INSERT INTO orders
       (
         user_id,
@@ -338,15 +294,13 @@ export const createPhonePeOrderWeb = async (req, res) => {
         pincode,
         totalAmount,
         paymentMethod,
-        paymentStatus,
+        paymentGateway,
         merchantTransactionId,
-        merchantOrderId
+        merchantOrderId,
+        paymentStatus
       )
-      VALUES (?, ?, ?, ?, ?, ?, ?, 'ONLINE', 'PENDING', ?, ?)
-    `;
-
-    db.query(
-      insertOrderSql,
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `,
       [
         userId,
         fullName,
@@ -355,58 +309,175 @@ export const createPhonePeOrderWeb = async (req, res) => {
         city,
         pincode,
         amount,
+        "ONLINE",
+        "PHONEPE",
         merchantTransactionId,
         merchantOrderId,
-      ],
-      (err, result) => {
-        if (err) {
-          console.error("❌ Order insert error:", err);
-          return res.status(500).json({ success: false });
-        }
-
-        const orderDbId = result.insertId;
-
-        const values = items.map((it) => [
-          orderDbId,
-          it.id,
-          it.name,
-          it.price,
-          it.qty,
-          it.imageUri,
-          "Pending",
-        ]);
-
-        db.query(
-          `
-          INSERT INTO order_items
-          (orderId, productId, productName, price, quantity, imageUrl, itemStatus)
-          VALUES ?
-          `,
-          [values],
-          (err2) => {
-            if (err2) console.error("❌ Order items insert error:", err2);
-
-            console.log("🟢 ===== CREATE PHONEPE ORDER END =====");
-
-            return res.json({
-              success: true,
-              redirectUrl: phonePeData.redirectUrl,
-              merchantOrderId
-            });
-
-          }
-        );
-      }
+        "PENDING",
+      ]
     );
+
+    const orderId = orderResult.insertId;
+
+    const itemValues = items.map((it) => [
+      orderId,
+      it.id,
+      it.name,
+      it.price,
+      it.qty,
+      it.imageUri,
+      "Pending",
+    ]);
+
+    await connection.query(
+      `
+      INSERT INTO order_items
+      (orderId, productId, productName, price, quantity, imageUrl, itemStatus)
+      VALUES ?
+      `,
+      [itemValues]
+    );
+
+    /* CALL PHONEPE */
+    const accessToken = await getCachedPhonePeToken();
+
+    const phonePeResponse = await axios.post(
+  "https://api.phonepe.com/apis/pg/checkout/v2/pay",
+  {
+    merchantId: process.env.PHONEPE_MERCHANT_ID,
+    merchantTransactionId,
+    merchantOrderId,
+    amount: Math.round(amount * 100),
+    paymentFlow: { type: "PG_CHECKOUT" },
+
+    //  FRONTEND
+    redirectUrl: `https://www.aspirebrand.store.com/payment-success?merchantOrderId=${merchantOrderId}`,
+    redirectMode: "REDIRECT",
+
+    //  BACKEND
+    callbackUrl: `https://jewellery.aspireths.com/api/phonepe/callback`,
+  },
+  {
+    headers: {
+      Authorization: `O-Bearer ${accessToken}`,
+      "Content-Type": "application/json",
+    },
+  }
+);
+
+    const phonePeData = phonePeResponse.data;
+
+    await connection.query(
+      `
+      UPDATE orders
+      SET phonepeResponse = ?
+      WHERE id = ?
+      `,
+      [JSON.stringify(phonePeData), orderId]
+    );
+
+    await connection.commit();
+
+    return res.json({
+      success: true,
+      redirectUrl: phonePeData.redirectUrl,
+    });
+
   } catch (error) {
-    console.error("🔥 FULL PhonePe error:");
-console.error("Status:", error.response?.status);
-console.error("Headers:", error.response?.headers);
-console.error("Data:", JSON.stringify(error.response?.data, null, 2));
+    await connection.rollback();
+    console.error("PhonePe Error:", error.response?.data || error.message);
 
     return res.status(500).json({
       success: false,
-      message: "PhonePe order failed",
+      message: "Payment initialization failed",
     });
+  } finally {
+    connection.release();
+  }
+};
+
+
+
+export const verifyPhonePePaymentWeb = async (req, res) => {
+  try {
+    const { merchantOrderId } = req.params;
+
+    const accessToken = await getCachedPhonePeToken();
+
+    const response = await axios.get(
+      `https://api.phonepe.com/apis/pg/checkout/v2/order/${merchantOrderId}/status?details=true`,
+      {
+        headers: {
+          Authorization: `O-Bearer ${accessToken}`,
+        },
+      }
+    );
+
+    const phonepeData = response.data;
+
+    let paymentStatus = "PENDING";
+    if (phonepeData.state === "COMPLETED") paymentStatus = "PAID";
+    if (phonepeData.state === "FAILED") paymentStatus = "FAILED";
+
+    await db.promise().query(
+      `
+      UPDATE orders
+      SET paymentStatus = ?, paidAt = ?
+      WHERE merchantOrderId = ?
+      `,
+      [
+        paymentStatus,
+        paymentStatus === "PAID" ? new Date() : null,
+        merchantOrderId,
+      ]
+    );
+
+    res.json({
+      success: true,
+      paymentStatus,
+    });
+  } catch (err) {
+    console.error("Verify Error:", err.response?.data || err.message);
+    res.status(500).json({ success: false });
+  }
+};
+
+
+export const phonePeCallback = async (req, res) => {
+  try {
+    console.log("PhonePe Callback Hit");
+
+    const data = req.body;
+
+    if (!data?.merchantOrderId) {
+      return res.status(400).send("Invalid callback");
+    }
+
+    const merchantOrderId = data.merchantOrderId;
+    const state = data.state;
+
+    let paymentStatus = "PENDING";
+
+    if (state === "COMPLETED") paymentStatus = "PAID";
+    if (state === "FAILED") paymentStatus = "FAILED";
+
+    await db.promise().query(
+      `UPDATE orders
+       SET paymentStatus = ?, 
+           phonepeResponse = ?, 
+           paidAt = ?
+       WHERE merchantOrderId = ?`,
+      [
+        paymentStatus,
+        JSON.stringify(data),
+        paymentStatus === "PAID" ? new Date() : null,
+        merchantOrderId,
+      ]
+    );
+
+    res.status(200).send("OK");
+  } catch (err) {
+    console.error("Callback error:", err);
+    res.status(500).send("Error");
   }
 };
