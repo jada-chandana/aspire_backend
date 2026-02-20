@@ -442,19 +442,19 @@ export const verifyPhonePePaymentWeb = async (req, res) => {
   }
 };
 
-
 export const phonePeCallback = async (req, res) => {
   try {
-    console.log("PhonePe Callback Hit");
+    console.log("🔥 CALLBACK HIT");
+    console.log("BODY:", JSON.stringify(req.body, null, 2));
 
-    const data = req.body;
+    const payload = req.body.payload || req.body;
 
-    if (!data?.merchantOrderId) {
+    const merchantOrderId = payload.merchantOrderId;
+    const state = payload.state;
+
+    if (!merchantOrderId) {
       return res.status(400).send("Invalid callback");
     }
-
-    const merchantOrderId = data.merchantOrderId;
-    const state = data.state;
 
     let paymentStatus = "PENDING";
 
@@ -464,20 +464,23 @@ export const phonePeCallback = async (req, res) => {
     await db.promise().query(
       `UPDATE orders
        SET paymentStatus = ?, 
-           phonepeResponse = ?, 
-           paidAt = ?
+           paidAt = ?,
+           phonepeResponse = ?
        WHERE merchantOrderId = ?`,
       [
         paymentStatus,
-        JSON.stringify(data),
         paymentStatus === "PAID" ? new Date() : null,
+        JSON.stringify(req.body),
         merchantOrderId,
       ]
     );
 
+    console.log("✅ Order Updated:", merchantOrderId, paymentStatus);
+
     res.status(200).send("OK");
+
   } catch (err) {
-    console.error("Callback error:", err);
+    console.error("❌ CALLBACK ERROR:", err);
     res.status(500).send("Error");
   }
 };
