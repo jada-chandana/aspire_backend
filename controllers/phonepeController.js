@@ -402,7 +402,6 @@ export const createPhonePeOrderWeb = async (req, res) => {
 export const verifyPhonePePaymentWeb = async (req, res) => {
   try {
     const { merchantOrderId } = req.params;
-    console.log(merchantOrderId)
 
     const accessToken = await getCachedPhonePeToken();
 
@@ -415,21 +414,24 @@ export const verifyPhonePePaymentWeb = async (req, res) => {
       }
     );
 
+    console.log("FULL STATUS RESPONSE:", JSON.stringify(response.data, null, 2));
+
     const phonepeData = response.data;
 
-const state = phonepeData?.data?.state;
+    const state = phonepeData?.state; // ✅ FIXED
 
-if (!state) {
-  return res.status(400).json({
-    success: false,
-    message: "Invalid status response from PhonePe",
-  });
-}
+    if (!state) {
+      return res.status(400).json({
+        success: false,
+        message: "Invalid status response from PhonePe",
+      });
+    }
 
-let paymentStatus = "PENDING";
+    let paymentStatus = "PENDING";
 
-if (state === "COMPLETED") paymentStatus = "PAID";
-if (state === "FAILED") paymentStatus = "FAILED";
+    if (state === "COMPLETED") paymentStatus = "PAID";
+    if (state === "FAILED") paymentStatus = "FAILED";
+
     await db.promise().query(
       `
       UPDATE orders
@@ -443,12 +445,12 @@ if (state === "FAILED") paymentStatus = "FAILED";
       ]
     );
 
-    console.log("FULL STATUS RESPONSE:", JSON.stringify(response.data, null, 2));
-
-    res.json({
+    return res.json({
       success: true,
       paymentStatus,
+      phonepeState: state,
     });
+
   } catch (err) {
     console.error("Verify Error:", err.response?.data || err.message);
     res.status(500).json({ success: false });
@@ -457,7 +459,7 @@ if (state === "FAILED") paymentStatus = "FAILED";
 
 export const phonePeCallback = async (req, res) => {
   try {
-    console.log("🔥 CALLBACK HIT");
+    console.log(" CALLBACK HIT");
     console.log("BODY:", JSON.stringify(req.body, null, 2));
 
     const payload = req.body.payload || req.body;
