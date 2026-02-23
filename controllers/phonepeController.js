@@ -365,6 +365,7 @@ export const createPhonePeOrderWeb = async (req, res) => {
   }
 );
 
+console.log("PHONEPE PAY RESPONSE:", phonePeResponse.data);
     const phonePeData = phonePeResponse.data;
 
     await connection.query(
