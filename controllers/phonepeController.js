@@ -402,7 +402,7 @@ export const createPhonePeOrderWeb = async (req, res) => {
 export const verifyPhonePePaymentWeb = async (req, res) => {
   try {
     const { merchantOrderId } = req.params;
-
+console.log("MERCHANT ID:", process.env.PHONEPE_MERCHANT_ID);
     const accessToken = await getCachedPhonePeToken();
 
     const response = await axios.get(
@@ -416,10 +416,19 @@ export const verifyPhonePePaymentWeb = async (req, res) => {
 
     const phonepeData = response.data;
 
-    let paymentStatus = "PENDING";
-    if (phonepeData.state === "COMPLETED") paymentStatus = "PAID";
-    if (phonepeData.state === "FAILED") paymentStatus = "FAILED";
+const state = phonepeData?.data?.state;
 
+if (!state) {
+  return res.status(400).json({
+    success: false,
+    message: "Invalid status response from PhonePe",
+  });
+}
+
+let paymentStatus = "PENDING";
+
+if (state === "COMPLETED") paymentStatus = "PAID";
+if (state === "FAILED") paymentStatus = "FAILED";
     await db.promise().query(
       `
       UPDATE orders
@@ -432,6 +441,8 @@ export const verifyPhonePePaymentWeb = async (req, res) => {
         merchantOrderId,
       ]
     );
+
+    console.log("FULL STATUS RESPONSE:", JSON.stringify(response.data, null, 2));
 
     res.json({
       success: true,
