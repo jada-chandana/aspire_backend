@@ -402,6 +402,7 @@ export const createPhonePeOrderWeb = async (req, res) => {
 export const verifyPhonePePaymentWeb = async (req, res) => {
   try {
     const { merchantOrderId } = req.params;
+    console.log(merchantOrderId)
 console.log("MERCHANT ID:", process.env.PHONEPE_MERCHANT_ID);
     const accessToken = await getCachedPhonePeToken();
 
