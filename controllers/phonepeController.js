@@ -351,7 +351,7 @@ export const createPhonePeOrderWeb = async (req, res) => {
     paymentFlow: { type: "PG_CHECKOUT" },
 
     //  FRONTEND
-    redirectUrl: `https://www.aspirebrand.store.com/payment-success?merchantOrderId=${merchantOrderId}`,
+    redirectUrl: `https://www.aspirebrand.store/payment-success?merchantOrderId=${merchantOrderId}`,
     redirectMode: "REDIRECT",
 
     //  BACKEND
@@ -379,9 +379,10 @@ export const createPhonePeOrderWeb = async (req, res) => {
     await connection.commit();
 
     return res.json({
-      success: true,
-      redirectUrl: phonePeData.redirectUrl,
-    });
+  success: true,
+  redirectUrl: phonePeData.redirectUrl,
+  merchantOrderId,
+});
 
   } catch (error) {
     await connection.rollback();
