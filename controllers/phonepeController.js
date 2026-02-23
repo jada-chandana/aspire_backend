@@ -344,7 +344,7 @@ export const createPhonePeOrderWeb = async (req, res) => {
     const phonePeResponse = await axios.post(
   "https://api.phonepe.com/apis/pg/checkout/v2/pay",
   {
-    merchantId: process.env.PHONEPE_MERCHANT_ID,
+    merchantId: process.env.PHONEPE_CLIENT_ID,
     merchantTransactionId,
     merchantOrderId,
     amount: Math.round(amount * 100),
@@ -403,7 +403,7 @@ export const verifyPhonePePaymentWeb = async (req, res) => {
   try {
     const { merchantOrderId } = req.params;
     console.log(merchantOrderId)
-console.log("MERCHANT ID:", process.env.PHONEPE_MERCHANT_ID);
+
     const accessToken = await getCachedPhonePeToken();
 
     const response = await axios.get(
