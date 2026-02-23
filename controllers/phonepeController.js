@@ -344,14 +344,14 @@ export const createPhonePeOrderWeb = async (req, res) => {
     const phonePeResponse = await axios.post(
   "https://api.phonepe.com/apis/pg/checkout/v2/pay",
   {
-    merchantId: process.env.PHONEPE_CLIENT_ID,
+    
     merchantTransactionId,
     merchantOrderId,
     amount: Math.round(amount * 100),
     paymentFlow: { type: "PG_CHECKOUT" },
 
     //  FRONTEND
-    redirectUrl: `https://www.aspirebrand.store/payment-success?merchantOrderId=${merchantOrderId}`,
+    redirectUrl:  `https://www.aspirebrand.store/payment-success`,
     redirectMode: "REDIRECT",
 
     //  BACKEND
