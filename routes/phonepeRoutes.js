@@ -5,6 +5,7 @@ import {
     createPhonePeOrderWeb,
     phonePeCallback,
     verifyPhonePePaymentWeb,
+    initiatePhonePeRefund,
 } from "../controllers/phonepeController.js";
 import authMiddleware from "../middleware/authMiddleware.js";
 
@@ -19,7 +20,12 @@ router.get(
   authMiddleware,
   verifyPhonePePayment
 );
-
+//  Step 3 → Initiate Refund
+router.put(
+  "/refund/:orderId",
+  authMiddleware,
+  initiatePhonePeRefund
+);
 //wesite routes
 router.post("/webpay", authMiddleware, createPhonePeOrderWeb);
 router.get("/webstatus/:merchantOrderId", verifyPhonePePaymentWeb);

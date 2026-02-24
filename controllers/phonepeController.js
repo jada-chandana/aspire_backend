@@ -254,6 +254,125 @@ export const verifyPhonePePayment = async (req, res) => {
 };
 
 
+
+/* ======================================================
+   INITIATE PHONEPE REFUND
+====================================================== */
+export const initiatePhonePeRefund = async (req, res) => {
+  try {
+    console.log("🟢 ===== INITIATE PHONEPE REFUND START =====");
+
+    const { orderId } = req.params;
+
+    if (!orderId) {
+      return res.status(400).json({
+        success: false,
+        message: "orderId required",
+      });
+    }
+
+    // 1️⃣ Get order from DB
+    const getOrderSql = `SELECT * FROM orders WHERE id = ?`;
+
+    db.query(getOrderSql, [orderId], async (err, results) => {
+      if (err) {
+        console.error("❌ DB Fetch Error:", err);
+        return res.status(500).json({ success: false });
+      }
+
+      if (!results.length) {
+        return res.status(404).json({
+          success: false,
+          message: "Order not found",
+        });
+      }
+
+      const order = results[0];
+
+      // 2️⃣ Allow refund only if ONLINE & PAID
+      if (
+        order.paymentMethod !== "ONLINE" ||
+        order.paymentStatus !== "PAID"
+      ) {
+        return res.status(400).json({
+          success: false,
+          message: "Refund not allowed for this order",
+        });
+      }
+
+      // 3️⃣ Get OAuth Token
+      const accessToken = await getCachedPhonePeToken();
+      if (!accessToken) {
+        throw new Error("OAuth token missing");
+      }
+
+      // 4️⃣ Generate Refund ID
+      const merchantRefundId = `REF_${Date.now()}`;
+
+      console.log("💸 Refund ID:", merchantRefundId);
+
+      // 5️⃣ Call PhonePe Refund API (PRODUCTION V2)
+      const response = await axios.post(
+        "https://api.phonepe.com/apis/pg/payments/v2/refund",
+        {
+          merchantRefundId,
+          originalMerchantOrderId: order.merchantOrderId,
+          amount: Math.round(order.totalAmount * 100), // paisa
+        },
+        {
+          headers: {
+            "Content-Type": "application/json",
+            Authorization: `O-Bearer ${accessToken}`,
+          },
+        }
+      );
+
+      console.log("🟣 Refund Response:", response.data);
+
+      // 6️⃣ Update DB
+      const updateSql = `
+        UPDATE orders
+        SET paymentStatus = 'REFUND_PENDING',
+            merchantRefundId = ?,
+            refundResponse = ?
+        WHERE id = ?
+      `;
+
+      db.query(
+        updateSql,
+        [merchantRefundId, JSON.stringify(response.data), orderId],
+        (err2) => {
+          if (err2) {
+            console.error("❌ Refund DB update error:", err2);
+            return res.status(500).json({
+              success: false,
+              message: "DB update failed",
+            });
+          }
+
+          console.log("🟢 ===== INITIATE PHONEPE REFUND END =====");
+
+          return res.json({
+            success: true,
+            message: "Refund initiated successfully",
+            refundId: merchantRefundId,
+          });
+        }
+      );
+    });
+  } catch (error) {
+    console.error(
+      "🔥 Refund Error:",
+      error.response?.data || error.message
+    );
+
+    return res.status(500).json({
+      success: false,
+      message: "Refund initiation failed",
+    });
+  }
+};
+
 export const createPhonePeOrderWeb = async (req, res) => {
   const connection = await db.promise().getConnection();
 
