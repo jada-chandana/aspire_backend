@@ -266,6 +266,9 @@ export const initiatePhonePeRefund = async (req, res) => {
   try {
     const { orderId } = req.params;
 
+    console.log("📦 Incoming Order ID:", orderId);
+    console.log("🟡 Auth Header:", req.headers.authorization);
+
     if (!orderId) {
       return res.status(400).json({
         success: false,
@@ -273,7 +276,7 @@ export const initiatePhonePeRefund = async (req, res) => {
       });
     }
 
-    // 1️⃣ Fetch Order (Promise Wrapper for db.query)
+    // 1️⃣ Fetch Order
     const order = await new Promise((resolve, reject) => {
       db.query(
         "SELECT * FROM orders WHERE id = ?",
@@ -286,6 +289,7 @@ export const initiatePhonePeRefund = async (req, res) => {
     });
 
     if (!order) {
+      console.log("❌ Order not found in DB");
       return res.status(404).json({
         success: false,
         message: "Order not found",
@@ -293,6 +297,9 @@ export const initiatePhonePeRefund = async (req, res) => {
     }
 
     console.log("🟡 Order Found:", order.id);
+    console.log("🟡 Payment Method:", order.paymentMethod);
+    console.log("🟡 Payment Status:", order.paymentStatus);
+    console.log("🟡 Merchant Order ID:", order.merchantOrderId);
 
     // 2️⃣ Validate Refund Eligibility
     if (
@@ -315,6 +322,8 @@ export const initiatePhonePeRefund = async (req, res) => {
     // 3️⃣ Get OAuth Token
     const accessToken = await getCachedPhonePeToken();
 
+    console.log("🟢 OAuth Token Retrieved:", !!accessToken);
+
     if (!accessToken) {
       return res.status(500).json({
         success: false,
@@ -322,9 +331,7 @@ export const initiatePhonePeRefund = async (req, res) => {
       });
     }
 
-    console.log("🟢 OAuth Token Retrieved");
-
-    // 4️⃣ Generate Unique Refund ID
+    // 4️⃣ Generate Refund ID
     const merchantRefundId = `REF_${orderId}_${Date.now()}`;
     console.log("💸 Refund ID:", merchantRefundId);
 
@@ -334,19 +341,31 @@ export const initiatePhonePeRefund = async (req, res) => {
       {
         merchantRefundId,
         originalMerchantOrderId: order.merchantOrderId,
-        amount: Math.round(order.totalAmount * 100), // paisa (number)
+        amount: Math.round(order.totalAmount * 100),
       },
       {
         headers: {
           "Content-Type": "application/json",
-          Authorization: `O-Bearer ${accessToken}`, // ✅ IMPORTANT FIX
+          Authorization: `O-Bearer ${accessToken}`,
         },
+        validateStatus: () => true, // 👈 VERY IMPORTANT
       }
     );
 
-    console.log("🟣 PhonePe Refund Response:", refundResponse.data);
+    console.log("🔴 PhonePe Status Code:", refundResponse.status);
+    console.log("🔴 PhonePe Response:", refundResponse.data);
 
-    // 6️⃣ Update Order in Database
+    // If PhonePe returns 401
+    if (refundResponse.status === 401) {
+      console.log("❌ PhonePe AUTHORIZATION_FAILED");
+      return res.status(401).json({
+        success: false,
+        message: "PhonePe authorization failed",
+        phonepeResponse: refundResponse.data,
+      });
+    }
+
+    // 6️⃣ Update Order in DB
     await new Promise((resolve, reject) => {
       db.query(
         `UPDATE orders
@@ -376,15 +395,20 @@ export const initiatePhonePeRefund = async (req, res) => {
     });
 
   } catch (error) {
-    console.error("🔥 Refund Error:");
-    console.error("Status:", error.response?.status);
-    console.error("Data:", error.response?.data);
-    console.error("Message:", error.message);
+    console.error("🔥 ===== REFUND ERROR DEBUG =====");
+
+    if (!error.response) {
+      console.log("❌ No external API response — likely backend/JWT error");
+      console.log("Error Message:", error.message);
+    } else {
+      console.log("🔴 External API Error Status:", error.response.status);
+      console.log("🔴 External API Error Data:", error.response.data);
+    }
 
     return res.status(500).json({
       success: false,
       message: "Refund initiation failed",
-      error: error.response?.data || error.message,
+      debug: error.response?.data || error.message,
     });
   }
 };

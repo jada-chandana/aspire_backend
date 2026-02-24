@@ -94,7 +94,7 @@ export const registerUser = (req, res) => {
 };
 
 /* ---------------------------------------------------
-   🔐 LOGIN USER
+    LOGIN USER
 --------------------------------------------------- */
 export const loginUser = (req, res) => {
   const { email, password } = req.body;
