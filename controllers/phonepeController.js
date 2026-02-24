@@ -258,6 +258,10 @@ export const verifyPhonePePayment = async (req, res) => {
 /* ======================================================
    INITIATE PHONEPE REFUND
 ====================================================== */
+/* ======================================================
+   INITIATE PHONEPE REFUND
+====================================================== */
+
 export const initiatePhonePeRefund = async (req, res) => {
   try {
     console.log("🟢 ===== INITIATE PHONEPE REFUND START =====");
@@ -271,13 +275,16 @@ export const initiatePhonePeRefund = async (req, res) => {
       });
     }
 
-    // 1️⃣ Get order from DB
+    // 1️⃣ Fetch Order
     const getOrderSql = `SELECT * FROM orders WHERE id = ?`;
 
     db.query(getOrderSql, [orderId], async (err, results) => {
       if (err) {
         console.error("❌ DB Fetch Error:", err);
-        return res.status(500).json({ success: false });
+        return res.status(500).json({
+          success: false,
+          message: "Database error",
+        });
       }
 
       if (!results.length) {
@@ -289,7 +296,9 @@ export const initiatePhonePeRefund = async (req, res) => {
 
       const order = results[0];
 
-      // 2️⃣ Allow refund only if ONLINE & PAID
+      console.log("🟡 Order Found:", order.id);
+
+      // 2️⃣ Validate Refund Eligibility
       if (
         order.paymentMethod !== "ONLINE" ||
         order.paymentStatus !== "PAID"
@@ -302,34 +311,40 @@ export const initiatePhonePeRefund = async (req, res) => {
 
       // 3️⃣ Get OAuth Token
       const accessToken = await getCachedPhonePeToken();
+
       if (!accessToken) {
-        throw new Error("OAuth token missing");
+        console.error("❌ OAuth token missing");
+        return res.status(500).json({
+          success: false,
+          message: "Payment authorization failed",
+        });
       }
+
+      console.log("🟢 OAuth Token Retrieved");
 
       // 4️⃣ Generate Refund ID
       const merchantRefundId = `REF_${Date.now()}`;
-
       console.log("💸 Refund ID:", merchantRefundId);
 
-      // 5️⃣ Call PhonePe Refund API (PRODUCTION V2)
-      const response = await axios.post(
+      // 5️⃣ Call PhonePe Refund API
+      const refundResponse = await axios.post(
         "https://api.phonepe.com/apis/pg/payments/v2/refund",
         {
           merchantRefundId,
           originalMerchantOrderId: order.merchantOrderId,
-          amount: Math.round(order.totalAmount * 100), // paisa
+          amount: Math.round(order.totalAmount * 100), // Convert to paisa
         },
         {
           headers: {
             "Content-Type": "application/json",
-            Authorization: `O-Bearer ${accessToken}`,
+            Authorization: `Bearer ${accessToken}`, // ✅ FIXED HERE
           },
         }
       );
 
-      console.log("🟣 Refund Response:", response.data);
+      console.log("🟣 PhonePe Refund Response:", refundResponse.data);
 
-      // 6️⃣ Update DB
+      // 6️⃣ Update Order in DB
       const updateSql = `
         UPDATE orders
         SET paymentStatus = 'REFUND_PENDING',
@@ -340,13 +355,17 @@ export const initiatePhonePeRefund = async (req, res) => {
 
       db.query(
         updateSql,
-        [merchantRefundId, JSON.stringify(response.data), orderId],
-        (err2) => {
-          if (err2) {
-            console.error("❌ Refund DB update error:", err2);
+        [
+          merchantRefundId,
+          JSON.stringify(refundResponse.data),
+          orderId,
+        ],
+        (updateErr) => {
+          if (updateErr) {
+            console.error("❌ Refund DB Update Error:", updateErr);
             return res.status(500).json({
               success: false,
-              message: "DB update failed",
+              message: "Refund saved but DB update failed",
             });
           }
 
