@@ -351,7 +351,7 @@ export const createPhonePeOrderWeb = async (req, res) => {
     paymentFlow: { type: "PG_CHECKOUT" },
 
     //  FRONTEND
-    redirectUrl:  `https://www.aspirebrand.store/payment-success`,
+    redirectUrl: `https://www.aspirebrand.store/payment-success?orderId=${merchantOrderId}`,
     redirectMode: "REDIRECT",
 
     //  BACKEND
@@ -378,6 +378,8 @@ console.log("PHONEPE PAY RESPONSE:", phonePeResponse.data);
     );
 
     await connection.commit();
+
+    console.log("REDIRECT URL FROM PHONEPE:", phonePeData.redirectUrl);
 
     return res.json({
   success: true,
@@ -415,11 +417,11 @@ export const verifyPhonePePaymentWeb = async (req, res) => {
       }
     );
 
-    console.log("FULL STATUS RESPONSE:", JSON.stringify(response.data, null, 2));
-
     const phonepeData = response.data;
-
-    const state = phonepeData?.state; // ✅ FIXED
+console.log("PHONEPE STATUS RESPONSE:", JSON.stringify(phonepeData, null, 2));
+    const state =
+      phonepeData?.state ||
+      phonepeData?.data?.state;
 
     if (!state) {
       return res.status(400).json({
@@ -436,12 +438,15 @@ export const verifyPhonePePaymentWeb = async (req, res) => {
     await db.promise().query(
       `
       UPDATE orders
-      SET paymentStatus = ?, paidAt = ?
+      SET paymentStatus = ?,
+          paidAt = ?,
+          phonepeResponse = ?
       WHERE merchantOrderId = ?
       `,
       [
         paymentStatus,
         paymentStatus === "PAID" ? new Date() : null,
+        JSON.stringify(phonepeData),
         merchantOrderId,
       ]
     );

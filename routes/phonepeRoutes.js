@@ -12,7 +12,7 @@ const router = express.Router();
 
 // Step 1 → Create PhonePe Order
 router.post("/pay", authMiddleware, createPhonePeOrder);
-router.post("/webpay", authMiddleware, createPhonePeOrderWeb);
+
 // Step 2 → Verify Payment Status (After SDK success)
 router.get(
   "/status/:merchantOrderId",
@@ -20,7 +20,9 @@ router.get(
   verifyPhonePePayment
 );
 
-router.post("/callback", phonePeCallback);
+//wesite routes
+router.post("/webpay", authMiddleware, createPhonePeOrderWeb);
 router.get("/webstatus/:merchantOrderId", verifyPhonePePaymentWeb);
+router.post("/callback", phonePeCallback);
 
 export default router;
