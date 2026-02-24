@@ -413,6 +413,14 @@ export const initiatePhonePeRefund = async (req, res) => {
   }
 };
 
+
+
+
+
+
+
+
+
 export const createPhonePeOrderWeb = async (req, res) => {
   const connection = await db.promise().getConnection();
 
@@ -500,21 +508,21 @@ export const createPhonePeOrderWeb = async (req, res) => {
     /* CALL PHONEPE */
     const accessToken = await getCachedPhonePeToken();
 
+
+
     const phonePeResponse = await axios.post(
   "https://api.phonepe.com/apis/pg/checkout/v2/pay",
   {
-    
     merchantTransactionId,
     merchantOrderId,
     amount: Math.round(amount * 100),
-    paymentFlow: { type: "PG_CHECKOUT" },
 
-    //  FRONTEND
-    redirectUrl: `https://www.aspirebrand.store/payment-success?orderId=${merchantOrderId}`,
-    redirectMode: "REDIRECT",
-
-    //  BACKEND
-    callbackUrl: `https://jewellery.aspireths.com/api/phonepe/callback`,
+    paymentFlow: {
+      type: "PG_CHECKOUT",
+      merchantUrls: {
+        redirectUrl: `https://www.aspirebrand.store/payment-success?orderId=${merchantOrderId}`
+      }
+    }
   },
   {
     headers: {
@@ -524,7 +532,7 @@ export const createPhonePeOrderWeb = async (req, res) => {
   }
 );
 
-console.log("PHONEPE PAY RESPONSE:", phonePeResponse.data);
+    console.log("PHONEPE PAY RESPONSE:", phonePeResponse.data);
     const phonePeData = phonePeResponse.data;
 
     await connection.query(
@@ -539,10 +547,17 @@ console.log("PHONEPE PAY RESPONSE:", phonePeResponse.data);
     await connection.commit();
 
     console.log("REDIRECT URL FROM PHONEPE:", phonePeData.redirectUrl);
+    const redirectUrl =
+  phonePeData.redirectUrl ||
+  phonePeData.data?.redirectUrl;
 
-    return res.json({
+  if (!redirectUrl) {
+  throw new Error("Redirect URL missing from PhonePe response");
+}
+
+  return res.json({
   success: true,
-  redirectUrl: phonePeData.redirectUrl,
+  redirectUrl,
   merchantOrderId,
 });
 
@@ -577,7 +592,7 @@ export const verifyPhonePePaymentWeb = async (req, res) => {
     );
 
     const phonepeData = response.data;
-console.log("PHONEPE STATUS RESPONSE:", JSON.stringify(phonepeData, null, 2));
+    console.log("PHONEPE STATUS RESPONSE:", JSON.stringify(phonepeData, null, 2));
     const state =
       phonepeData?.state ||
       phonepeData?.data?.state;
@@ -622,6 +637,8 @@ console.log("PHONEPE STATUS RESPONSE:", JSON.stringify(phonepeData, null, 2));
   }
 };
 
+
+
 export const phonePeCallback = async (req, res) => {
   try {
     console.log(" CALLBACK HIT");
@@ -664,3 +681,8 @@ export const phonePeCallback = async (req, res) => {
     res.status(500).send("Error");
   }
 };
+
+
+
+
+
