@@ -625,11 +625,28 @@ export const verifyPhonePePaymentWeb = async (req, res) => {
       ]
     );
 
-    return res.json({
-      success: true,
-      paymentStatus,
-      phonepeState: state,
-    });
+   // Get order details
+const [orders] = await db.promise().query(
+  `SELECT id, merchantOrderId, totalAmount, paymentStatus 
+   FROM orders 
+   WHERE merchantOrderId = ?`,
+  [merchantOrderId]
+);
+
+const [items] = await db.promise().query(
+  `SELECT productName, price, quantity, imageUrl 
+   FROM order_items 
+   WHERE orderId = ?`,
+  [orders[0].id]
+);
+
+return res.json({
+  success: true,
+  paymentStatus,
+  phonepeState: state,
+  order: orders[0],
+  items,
+});
 
   } catch (err) {
     console.error("Verify Error:", err.response?.data || err.message);
