@@ -1,12 +1,16 @@
 import axios from "axios";
 
-let cachedToken = null;
+let cachedEncryptedToken = null;
 let tokenExpiryTime = null;
 
 export const getCachedPhonePeToken = async () => {
   // ♻️ Reuse token if still valid
-  if (cachedToken && tokenExpiryTime && Date.now() < tokenExpiryTime) {
-    return cachedToken;
+  if (
+    cachedEncryptedToken &&
+    tokenExpiryTime &&
+    Date.now() < tokenExpiryTime
+  ) {
+    return cachedEncryptedToken;
   }
 
   // 🔐 Fetch new OAuth token
@@ -27,10 +31,11 @@ export const getCachedPhonePeToken = async () => {
     }
   );
 
-  cachedToken = response.data.access_token;
+  // ✅ IMPORTANT CHANGE
+  cachedEncryptedToken = response.data.encrypted_access_token;
 
   // ⏰ expiry (keep 1 min buffer)
   tokenExpiryTime = response.data.expires_at * 1000 - 60_000;
 
-  return cachedToken;
+  return cachedEncryptedToken;
 };
