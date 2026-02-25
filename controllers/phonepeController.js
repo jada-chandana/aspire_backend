@@ -516,11 +516,11 @@ export const createPhonePeOrderWeb = async (req, res) => {
     merchantTransactionId,
     merchantOrderId,
     amount: Math.round(amount * 100),
-
     paymentFlow: {
       type: "PG_CHECKOUT",
       merchantUrls: {
-        redirectUrl: `https://www.aspirebrand.store/payment-success?orderId=${merchantOrderId}`
+        redirectUrl: `https://www.aspirebrand.store/payment-success?orderId=${merchantOrderId}`,
+        callbackUrl: `https://api.aspirebrand.store/api/phonepe/callback`
       }
     }
   },
@@ -548,18 +548,18 @@ export const createPhonePeOrderWeb = async (req, res) => {
 
     console.log("REDIRECT URL FROM PHONEPE:", phonePeData.redirectUrl);
     const redirectUrl =
-  phonePeData.redirectUrl ||
-  phonePeData.data?.redirectUrl;
+      phonePeData.redirectUrl ||
+      phonePeData.data?.redirectUrl;
 
-  if (!redirectUrl) {
-  throw new Error("Redirect URL missing from PhonePe response");
-}
+    if (!redirectUrl) {
+      throw new Error("Redirect URL missing from PhonePe response");
+    }
 
-  return res.json({
-  success: true,
-  redirectUrl,
-  merchantOrderId,
-});
+    return res.json({
+      success: true,
+      redirectUrl,
+      merchantOrderId,
+    });
 
   } catch (error) {
     await connection.rollback();
@@ -681,8 +681,3 @@ export const phonePeCallback = async (req, res) => {
     res.status(500).send("Error");
   }
 };
-
-
-
-
-
