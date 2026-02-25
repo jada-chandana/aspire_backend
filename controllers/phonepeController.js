@@ -513,14 +513,14 @@ export const createPhonePeOrderWeb = async (req, res) => {
     const phonePeResponse = await axios.post(
   "https://api.phonepe.com/apis/pg/checkout/v2/pay",
   {
-    merchantTransactionId,
+    
     merchantOrderId,
     amount: Math.round(amount * 100),
     paymentFlow: {
       type: "PG_CHECKOUT",
       merchantUrls: {
         redirectUrl: `https://www.aspirebrand.store/payment-success?orderId=${merchantOrderId}`,
-        callbackUrl: `https://api.aspirebrand.store/api/phonepe/callback`
+        
       }
     }
   },
