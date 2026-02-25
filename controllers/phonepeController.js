@@ -513,14 +513,14 @@ export const createPhonePeOrderWeb = async (req, res) => {
     const phonePeResponse = await axios.post(
   "https://api.phonepe.com/apis/pg/checkout/v2/pay",
   {
-    merchantTransactionId,
+    
     merchantOrderId,
     amount: Math.round(amount * 100),
-
     paymentFlow: {
       type: "PG_CHECKOUT",
       merchantUrls: {
-        redirectUrl: `https://www.aspirebrand.store/payment-success?orderId=${merchantOrderId}`
+        redirectUrl: `https://www.aspirebrand.store/payment-success?orderId=${merchantOrderId}`,
+        
       }
     }
   },
@@ -548,18 +548,18 @@ export const createPhonePeOrderWeb = async (req, res) => {
 
     console.log("REDIRECT URL FROM PHONEPE:", phonePeData.redirectUrl);
     const redirectUrl =
-  phonePeData.redirectUrl ||
-  phonePeData.data?.redirectUrl;
+      phonePeData.redirectUrl ||
+      phonePeData.data?.redirectUrl;
 
-  if (!redirectUrl) {
-  throw new Error("Redirect URL missing from PhonePe response");
-}
+    if (!redirectUrl) {
+      throw new Error("Redirect URL missing from PhonePe response");
+    }
 
-  return res.json({
-  success: true,
-  redirectUrl,
-  merchantOrderId,
-});
+    return res.json({
+      success: true,
+      redirectUrl,
+      merchantOrderId,
+    });
 
   } catch (error) {
     await connection.rollback();
@@ -625,11 +625,28 @@ export const verifyPhonePePaymentWeb = async (req, res) => {
       ]
     );
 
-    return res.json({
-      success: true,
-      paymentStatus,
-      phonepeState: state,
-    });
+   // Get order details
+const [orders] = await db.promise().query(
+  `SELECT id, merchantOrderId, totalAmount, paymentStatus 
+   FROM orders 
+   WHERE merchantOrderId = ?`,
+  [merchantOrderId]
+);
+
+const [items] = await db.promise().query(
+  `SELECT productName, price, quantity, imageUrl 
+   FROM order_items 
+   WHERE orderId = ?`,
+  [orders[0].id]
+);
+
+return res.json({
+  success: true,
+  paymentStatus,
+  phonepeState: state,
+  order: orders[0],
+  items,
+});
 
   } catch (err) {
     console.error("Verify Error:", err.response?.data || err.message);
@@ -681,8 +698,3 @@ export const phonePeCallback = async (req, res) => {
     res.status(500).send("Error");
   }
 };
-
-
-
-
-
