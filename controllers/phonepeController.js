@@ -263,7 +263,7 @@ export const verifyPhonePePayment = async (req, res) => {
 export const initiatePhonePeRefund = async (req, res) => {
   console.log("🟢 ===== INITIATE PHONEPE REFUND START =====");
 
-  const connection = await db.getConnection();
+  const connection = await db.promise().getConnection();
 
   try {
     const { orderId } = req.params;
@@ -277,7 +277,7 @@ export const initiatePhonePeRefund = async (req, res) => {
 
     await connection.beginTransaction();
 
-    // 🔒 1️⃣ Lock order row
+    // 🔒 Lock row to prevent double refund
     const [orders] = await connection.query(
       "SELECT * FROM orders WHERE id = ? FOR UPDATE",
       [orderId]
@@ -292,9 +292,6 @@ export const initiatePhonePeRefund = async (req, res) => {
     }
 
     const order = orders[0];
-
-    console.log("🟡 Order Found:", order.id);
-    console.log("🟡 Payment Status:", order.paymentStatus);
 
     // ❌ Prevent double refund
     if (
@@ -327,7 +324,7 @@ export const initiatePhonePeRefund = async (req, res) => {
       });
     }
 
-    // 🔐 2️⃣ Get OAuth token
+    // 🔐 Get OAuth token
     const accessToken = await getCachedPhonePeToken();
     if (!accessToken) {
       await connection.rollback();
@@ -337,12 +334,10 @@ export const initiatePhonePeRefund = async (req, res) => {
       });
     }
 
-    // 🆔 3️⃣ Generate unique refund ID
+    // 🆔 Generate Refund ID
     const merchantRefundId = `REF_${orderId}_${Date.now()}`;
 
-    console.log("💸 Refund ID:", merchantRefundId);
-
-    // 💳 4️⃣ Call PhonePe Refund API
+    // 💳 Call PhonePe API
     const refundResponse = await axios.post(
       "https://api.phonepe.com/apis/pg/payments/v2/refund",
       {
@@ -358,12 +353,10 @@ export const initiatePhonePeRefund = async (req, res) => {
       }
     );
 
-    console.log("🟣 PhonePe Response:", refundResponse.data);
-
     const phonepeRefundId = refundResponse.data?.refundId || null;
     const refundState = refundResponse.data?.state || "PENDING";
 
-    // 📝 5️⃣ Update DB safely
+    // 📝 Update order safely
     await connection.query(
       `UPDATE orders
        SET paymentStatus = 'REFUND_PENDING',
@@ -407,7 +400,6 @@ export const initiatePhonePeRefund = async (req, res) => {
     connection.release();
   }
 };
-
 
 
 
