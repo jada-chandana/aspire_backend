@@ -416,6 +416,7 @@ export const initiatePhonePeRefund = async (req, res) => {
 
 
 
+
 export const createPhonePeOrderWeb = async (req, res) => {
   const connection = await db.promise().getConnection();
 
@@ -587,7 +588,7 @@ export const verifyPhonePePaymentWeb = async (req, res) => {
     );
 
     const phonepeData = response.data;
-    console.log("PHONEPE STATUS RESPONSE:", JSON.stringify(phonepeData, null, 2));
+
     const state =
       phonepeData?.state ||
       phonepeData?.data?.state;
@@ -600,10 +601,29 @@ export const verifyPhonePePaymentWeb = async (req, res) => {
     }
 
     let paymentStatus = "PENDING";
-
     if (state === "COMPLETED") paymentStatus = "PAID";
     if (state === "FAILED") paymentStatus = "FAILED";
 
+    /* ================= GET EXISTING ORDER ================= */
+    const [existingOrder] = await db.promise().query(
+      `SELECT id, user_id, paymentStatus 
+       FROM orders 
+       WHERE merchantOrderId = ?`,
+      [merchantOrderId]
+    );
+
+    if (!existingOrder.length) {
+      return res.status(404).json({
+        success: false,
+        message: "Order not found",
+      });
+    }
+
+    const orderId = existingOrder[0].id;
+    const userId = existingOrder[0].user_id;
+    const alreadyPaid = existingOrder[0].paymentStatus === "PAID";
+
+    /* ================= UPDATE ORDER STATUS ================= */
     await db.promise().query(
       `
       UPDATE orders
@@ -620,35 +640,54 @@ export const verifyPhonePePaymentWeb = async (req, res) => {
       ]
     );
 
-   // Get order details
-const [orders] = await db.promise().query(
-  `SELECT id, merchantOrderId, totalAmount, paymentStatus 
-   FROM orders 
-   WHERE merchantOrderId = ?`,
-  [merchantOrderId]
-);
+    /* ================= DELETE PURCHASED ITEMS FROM CART ================= */
+    if (paymentStatus === "PAID" && !alreadyPaid) {
 
-const [items] = await db.promise().query(
-  `SELECT productName, price, quantity, imageUrl 
-   FROM order_items 
-   WHERE orderId = ?`,
-  [orders[0].id]
-);
+      const [orderedItems] = await db.promise().query(
+        `SELECT productId FROM order_items WHERE orderId = ?`,
+        [orderId]
+      );
 
-return res.json({
-  success: true,
-  paymentStatus,
-  phonepeState: state,
-  order: orders[0],
-  items,
-});
+      const productIds = orderedItems.map(item => item.productId);
+
+      if (productIds.length > 0) {
+        await db.promise().query(
+          `DELETE FROM cart 
+           WHERE userId = ? 
+           AND productId IN (?)`,
+          [userId, productIds]
+        );
+      }
+    }
+
+    /* ================= RETURN ORDER DETAILS ================= */
+    const [order] = await db.promise().query(
+      `SELECT id, merchantOrderId, totalAmount, paymentStatus 
+       FROM orders 
+       WHERE id = ?`,
+      [orderId]
+    );
+
+    const [items] = await db.promise().query(
+      `SELECT productName, price, quantity, imageUrl 
+       FROM order_items 
+       WHERE orderId = ?`,
+      [orderId]
+    );
+
+    return res.json({
+      success: true,
+      paymentStatus,
+      phonepeState: state,
+      order: order[0],
+      items,
+    });
 
   } catch (err) {
     console.error("Verify Error:", err.response?.data || err.message);
     res.status(500).json({ success: false });
   }
 };
-
 
 
 export const phonePeCallback = async (req, res) => {
