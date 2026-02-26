@@ -263,11 +263,10 @@ export const verifyPhonePePayment = async (req, res) => {
 export const initiatePhonePeRefund = async (req, res) => {
   console.log("🟢 ===== INITIATE PHONEPE REFUND START =====");
 
+  const connection = await db.getConnection();
+
   try {
     const { orderId } = req.params;
-
-    console.log("📦 Incoming Order ID:", orderId);
-    console.log("🟡 Auth Header:", req.headers.authorization);
 
     if (!orderId) {
       return res.status(400).json({
@@ -276,36 +275,44 @@ export const initiatePhonePeRefund = async (req, res) => {
       });
     }
 
-    // 1️⃣ Fetch Order
-    const order = await new Promise((resolve, reject) => {
-      db.query(
-        "SELECT * FROM orders WHERE id = ?",
-        [orderId],
-        (err, results) => {
-          if (err) reject(err);
-          else resolve(results[0]);
-        }
-      );
-    });
+    await connection.beginTransaction();
 
-    if (!order) {
-      console.log("❌ Order not found in DB");
+    // 🔒 1️⃣ Lock order row
+    const [orders] = await connection.query(
+      "SELECT * FROM orders WHERE id = ? FOR UPDATE",
+      [orderId]
+    );
+
+    if (!orders.length) {
+      await connection.rollback();
       return res.status(404).json({
         success: false,
         message: "Order not found",
       });
     }
 
-    console.log("🟡 Order Found:", order.id);
-    console.log("🟡 Payment Method:", order.paymentMethod);
-    console.log("🟡 Payment Status:", order.paymentStatus);
-    console.log("🟡 Merchant Order ID:", order.merchantOrderId);
+    const order = orders[0];
 
-    // 2️⃣ Validate Refund Eligibility
+    console.log("🟡 Order Found:", order.id);
+    console.log("🟡 Payment Status:", order.paymentStatus);
+
+    // ❌ Prevent double refund
+    if (
+      order.paymentStatus === "REFUND_PENDING" ||
+      order.paymentStatus === "REFUNDED"
+    ) {
+      await connection.rollback();
+      return res.status(400).json({
+        success: false,
+        message: "Refund already initiated",
+      });
+    }
+
     if (
       order.paymentMethod !== "ONLINE" ||
       order.paymentStatus !== "PAID"
     ) {
+      await connection.rollback();
       return res.status(400).json({
         success: false,
         message: "Refund not allowed for this order",
@@ -313,29 +320,29 @@ export const initiatePhonePeRefund = async (req, res) => {
     }
 
     if (!order.merchantOrderId) {
+      await connection.rollback();
       return res.status(400).json({
         success: false,
         message: "Original merchant order ID missing",
       });
     }
 
-    // 3️⃣ Get OAuth Token
+    // 🔐 2️⃣ Get OAuth token
     const accessToken = await getCachedPhonePeToken();
-
-    console.log("🟢 OAuth Token Retrieved:", !!accessToken);
-
     if (!accessToken) {
+      await connection.rollback();
       return res.status(500).json({
         success: false,
         message: "PhonePe authorization failed",
       });
     }
 
-    // 4️⃣ Generate Refund ID
+    // 🆔 3️⃣ Generate unique refund ID
     const merchantRefundId = `REF_${orderId}_${Date.now()}`;
+
     console.log("💸 Refund ID:", merchantRefundId);
 
-    // 5️⃣ Call PhonePe Refund API
+    // 💳 4️⃣ Call PhonePe Refund API
     const refundResponse = await axios.post(
       "https://api.phonepe.com/apis/pg/payments/v2/refund",
       {
@@ -348,42 +355,34 @@ export const initiatePhonePeRefund = async (req, res) => {
           "Content-Type": "application/json",
           Authorization: `O-Bearer ${accessToken}`,
         },
-        validateStatus: () => true, // 👈 VERY IMPORTANT
       }
     );
 
-    console.log("🔴 PhonePe Status Code:", refundResponse.status);
-    console.log("🔴 PhonePe Response:", refundResponse.data);
+    console.log("🟣 PhonePe Response:", refundResponse.data);
 
-    // If PhonePe returns 401
-    if (refundResponse.status === 401) {
-      console.log("❌ PhonePe AUTHORIZATION_FAILED");
-      return res.status(401).json({
-        success: false,
-        message: "PhonePe authorization failed",
-        phonepeResponse: refundResponse.data,
-      });
-    }
+    const phonepeRefundId = refundResponse.data?.refundId || null;
+    const refundState = refundResponse.data?.state || "PENDING";
 
-    // 6️⃣ Update Order in DB
-    await new Promise((resolve, reject) => {
-      db.query(
-        `UPDATE orders
-         SET paymentStatus = 'REFUND_PENDING',
-             merchantRefundId = ?,
-             refundResponse = ?
-         WHERE id = ?`,
-        [
-          merchantRefundId,
-          JSON.stringify(refundResponse.data),
-          orderId,
-        ],
-        (err) => {
-          if (err) reject(err);
-          else resolve();
-        }
-      );
-    });
+    // 📝 5️⃣ Update DB safely
+    await connection.query(
+      `UPDATE orders
+       SET paymentStatus = 'REFUND_PENDING',
+           merchantRefundId = ?,
+           phonepeRefundId = ?,
+           refundAmount = ?,
+           refundState = ?,
+           refundedAt = NOW()
+       WHERE id = ?`,
+      [
+        merchantRefundId,
+        phonepeRefundId,
+        order.totalAmount,
+        refundState,
+        orderId,
+      ]
+    );
+
+    await connection.commit();
 
     console.log("🟢 ===== INITIATE PHONEPE REFUND END =====");
 
@@ -391,25 +390,21 @@ export const initiatePhonePeRefund = async (req, res) => {
       success: true,
       message: "Refund initiated successfully",
       refundId: merchantRefundId,
-      phonepeResponse: refundResponse.data,
+      state: refundState,
     });
 
   } catch (error) {
-    console.error("🔥 ===== REFUND ERROR DEBUG =====");
+    await connection.rollback();
 
-    if (!error.response) {
-      console.log("❌ No external API response — likely backend/JWT error");
-      console.log("Error Message:", error.message);
-    } else {
-      console.log("🔴 External API Error Status:", error.response.status);
-      console.log("🔴 External API Error Data:", error.response.data);
-    }
+    console.error("🔥 Refund Error:", error.response?.data || error.message);
 
     return res.status(500).json({
       success: false,
       message: "Refund initiation failed",
       debug: error.response?.data || error.message,
     });
+  } finally {
+    connection.release();
   }
 };
 
