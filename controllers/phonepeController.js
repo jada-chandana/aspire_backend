@@ -267,6 +267,7 @@ export const initiatePhonePeRefund = async (req, res) => {
 
   try {
     const { orderId } = req.params;
+    console.log("🆔 Order ID:", orderId);
 
     if (!orderId) {
       return res.status(400).json({
@@ -277,7 +278,7 @@ export const initiatePhonePeRefund = async (req, res) => {
 
     await connection.beginTransaction();
 
-    // 🔒 Lock row to prevent double refund
+    // 🔒 Lock row
     const [orders] = await connection.query(
       "SELECT * FROM orders WHERE id = ? FOR UPDATE",
       [orderId]
@@ -292,6 +293,11 @@ export const initiatePhonePeRefund = async (req, res) => {
     }
 
     const order = orders[0];
+
+    console.log("📦 Order Details From DB:");
+    console.log("   - totalAmount:", order.totalAmount);
+    console.log("   - paymentStatus:", order.paymentStatus);
+    console.log("   - merchantOrderId:", order.merchantOrderId);
 
     // ❌ Prevent double refund
     if (
@@ -334,17 +340,52 @@ export const initiatePhonePeRefund = async (req, res) => {
       });
     }
 
-    // 🆔 Generate Refund ID
+    /* ======================================================
+       🔥 IMPORTANT FIX
+       Use ACTUAL PAID AMOUNT from PhonePe response
+    ====================================================== */
+
+    let paidAmountInPaisa = 0;
+
+    if (order.phonepeResponse) {
+      try {
+        const phonepeData = JSON.parse(order.phonepeResponse);
+        paidAmountInPaisa = phonepeData.amount || 0;
+      } catch (e) {
+        console.log("⚠️ Failed to parse phonepeResponse");
+      }
+    }
+
+    // Fallback if not stored
+    if (!paidAmountInPaisa) {
+      paidAmountInPaisa = Math.round(Number(order.totalAmount) * 100);
+    }
+
+    if (paidAmountInPaisa <= 0) {
+      await connection.rollback();
+      return res.status(400).json({
+        success: false,
+        message: "Invalid refund amount",
+      });
+    }
+
+    console.log("💰 Final Refund Amount (Paisa):", paidAmountInPaisa);
+
+    // 🆔 Refund ID
     const merchantRefundId = `REF_${orderId}_${Date.now()}`;
 
-    // 💳 Call PhonePe API
+    const payload = {
+      merchantRefundId,
+      originalMerchantOrderId: order.merchantOrderId,
+      amount: paidAmountInPaisa,
+    };
+
+    console.log("📤 Refund Payload:", payload);
+
+    // 💳 Call PhonePe Refund API
     const refundResponse = await axios.post(
       "https://api.phonepe.com/apis/pg/payments/v2/refund",
-      {
-        merchantRefundId,
-        originalMerchantOrderId: order.merchantOrderId,
-        amount: Math.round(order.totalAmount * 100),
-      },
+      payload,
       {
         headers: {
           "Content-Type": "application/json",
@@ -353,10 +394,12 @@ export const initiatePhonePeRefund = async (req, res) => {
       }
     );
 
+    console.log("📥 PhonePe Refund Response:", refundResponse.data);
+
     const phonepeRefundId = refundResponse.data?.refundId || null;
     const refundState = refundResponse.data?.state || "PENDING";
 
-    // 📝 Update order safely
+    // 📝 Update DB
     await connection.query(
       `UPDATE orders
        SET paymentStatus = 'REFUND_PENDING',
@@ -369,7 +412,7 @@ export const initiatePhonePeRefund = async (req, res) => {
       [
         merchantRefundId,
         phonepeRefundId,
-        order.totalAmount,
+        paidAmountInPaisa / 100,
         refundState,
         orderId,
       ]
@@ -377,7 +420,7 @@ export const initiatePhonePeRefund = async (req, res) => {
 
     await connection.commit();
 
-    console.log("🟢 ===== INITIATE PHONEPE REFUND END =====");
+    console.log("🟢 ===== INITIATE PHONEPE REFUND SUCCESS =====");
 
     return res.status(200).json({
       success: true,
@@ -389,7 +432,8 @@ export const initiatePhonePeRefund = async (req, res) => {
   } catch (error) {
     await connection.rollback();
 
-    console.error("🔥 Refund Error:", error.response?.data || error.message);
+    console.log("🔥 ===== REFUND ERROR =====");
+    console.log(error.response?.data || error.message);
 
     return res.status(500).json({
       success: false,
