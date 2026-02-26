@@ -446,6 +446,155 @@ export const initiatePhonePeRefund = async (req, res) => {
 };
 
 
+/* ======================================================
+   CHECK PHONEPE REFUND STATUS
+====================================================== */
+
+export const checkPhonePeRefundStatus = async (req, res) => {
+  console.log("🟢 ===== CHECK PHONEPE REFUND STATUS START =====");
+
+  try {
+    const { orderId } = req.params;
+
+    if (!orderId) {
+      return res.status(400).json({
+        success: false,
+        message: "orderId required",
+      });
+    }
+
+    // 1️⃣ Fetch order
+    const [orders] = await db.promise().query(
+      "SELECT * FROM orders WHERE id = ?",
+      [orderId]
+    );
+
+    if (!orders.length) {
+      return res.status(404).json({
+        success: false,
+        message: "Order not found",
+      });
+    }
+
+    const order = orders[0];
+
+    if (!order.merchantRefundId) {
+      return res.status(400).json({
+        success: false,
+        message: "Refund not initiated for this order",
+      });
+    }
+
+    // 2️⃣ OAuth Token
+    const accessToken = await getCachedPhonePeToken();
+    if (!accessToken) {
+      return res.status(500).json({
+        success: false,
+        message: "PhonePe authorization failed",
+      });
+    }
+
+    // 3️⃣ Call Refund Status API
+    const response = await axios.get(
+      `https://api.phonepe.com/apis/pg/payments/v2/refund/${order.merchantRefundId}/status`,
+      {
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `O-Bearer ${accessToken}`,
+        },
+      }
+    );
+
+    const refundData = response.data;
+
+    console.log("📥 Refund Status Response:", refundData);
+
+    const {
+      state,
+      errorCode,
+      detailedErrorCode,
+      amount,
+      rail,
+      instrument,
+      refundId,
+    } = refundData;
+
+    /* ======================================================
+       4️⃣ Map PhonePe State → Internal Payment Status
+    ====================================================== */
+
+    let newPaymentStatus = order.paymentStatus;
+
+    switch (state) {
+      case "COMPLETED":
+        newPaymentStatus = "REFUNDED";
+        break;
+
+      case "FAILED":
+        newPaymentStatus = "PAID"; // revert back
+        break;
+
+      case "PENDING":
+        newPaymentStatus = "REFUND_PENDING";
+        break;
+
+      default:
+        newPaymentStatus = "REFUND_PENDING";
+    }
+
+    /* ======================================================
+       5️⃣ Update Database With Full Details
+    ====================================================== */
+
+    await db.promise().query(
+      `UPDATE orders
+       SET paymentStatus = ?,
+           refundState = ?,
+           refundErrorCode = ?,
+           refundDetailedErrorCode = ?,
+           refundAmount = ?,
+           phonepeRefundId = ?,
+           refundRail = ?,
+           refundInstrument = ?,
+           refundResponse = ?
+       WHERE id = ?`,
+      [
+        newPaymentStatus,
+        state,
+        errorCode || null,
+        detailedErrorCode || null,
+        amount ? amount / 100 : null, // convert paisa → rupees
+        refundId || null,
+        rail ? JSON.stringify(rail) : null,
+        instrument ? JSON.stringify(instrument) : null,
+        JSON.stringify(refundData),
+        orderId,
+      ]
+    );
+
+    console.log("🟢 ===== CHECK PHONEPE REFUND STATUS END =====");
+
+    return res.json({
+      success: true,
+      refundState: state,
+      paymentStatus: newPaymentStatus,
+      errorCode: errorCode || null,
+    });
+
+  } catch (error) {
+    console.log(
+      "🔥 Refund Status Error:",
+      error.response?.data || error.message
+    );
+
+    return res.status(500).json({
+      success: false,
+      message: "Refund status check failed",
+      debug: error.response?.data || error.message,
+    });
+  }
+};
+
 
 
 
