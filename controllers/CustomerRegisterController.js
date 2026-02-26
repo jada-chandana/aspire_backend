@@ -5,6 +5,7 @@ import multer from "multer";
 import path from "path";
 import fs from "fs";
 import db from "../db.js";
+import admin from "../utils/firebaseAdmin.js";
 
 dotenv.config();
 
@@ -108,6 +109,12 @@ export const loginUser = (req, res) => {
     if (!results.length) return res.status(401).json({ success: false, message: "Invalid credentials" });
 
     const user = results[0];
+    if (!user.password) {
+  return res.status(400).json({
+    success: false,
+    message: "Please login using Google",
+  });
+}
     const isMatch = bcrypt.compareSync(password, user.password);
     if (!isMatch) return res.status(401).json({ success: false, message: "Invalid credentials" });
 
@@ -252,4 +259,98 @@ export const forgotPassword = async (req, res) => {
       });
     }
   );
+};
+
+
+
+export const googleLogin = async (req, res) => {
+  try {
+    const { idToken } = req.body;
+
+    if (!idToken) {
+      return res.status(400).json({ success: false, message: "Token missing" });
+    }
+
+    // 1️⃣ Verify Firebase ID token
+    const decoded = await admin.auth().verifyIdToken(idToken);
+
+    const { email, name, picture } = decoded;
+
+    if (!email) {
+      return res.status(400).json({ success: false, message: "Email not found in Google account" });
+    }
+
+    // 2️⃣ Check if user already exists
+    db.query("SELECT * FROM customers WHERE email = ?", [email], (err, results) => {
+      if (err) return res.status(500).json({ success: false, message: "Database error" });
+
+      // =============================
+      // USER EXISTS → LOGIN
+      // =============================
+      if (results.length > 0) {
+        const user = results[0];
+
+        const token = jwt.sign(
+          { id: user.id, email: user.email },
+          process.env.JWT_SECRET,
+          { expiresIn: "7d" }
+        );
+
+        return res.json({
+          success: true,
+          message: "Google login successful",
+          token,
+          user: {
+            id: user.id,
+            fullName: user.fullName,
+            email: user.email,
+            phone: user.phone,
+            profile: user.profile,
+          },
+        });
+      }
+
+      // =============================
+      // NEW USER → CREATE ACCOUNT
+      // =============================
+      const insertSql = `
+        INSERT INTO customers (fullName, email, phone, password, profile, provider)
+        VALUES (?, ?, ?, ?, ?, ?)
+      `;
+
+      db.query(
+        insertSql,
+        [name, email, null, null, picture, "google"],
+        (insertErr, result) => {
+          if (insertErr) {
+            return res.status(500).json({ success: false, message: "User creation failed" });
+          }
+
+          const newUserId = result.insertId;
+
+          const token = jwt.sign(
+            { id: newUserId, email },
+            process.env.JWT_SECRET,
+            { expiresIn: "7d" }
+          );
+
+          res.json({
+            success: true,
+            message: "Google account created",
+            token,
+            user: {
+              id: newUserId,
+              fullName: name,
+              email,
+              phone: null,
+              profile: picture,
+            },
+          });
+        }
+      );
+    });
+  } catch (error) {
+    console.error("Google login error:", error);
+    res.status(401).json({ success: false, message: "Invalid Google token" });
+  }
 };
