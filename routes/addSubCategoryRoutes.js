@@ -31,7 +31,7 @@ router.get("/", getSubCategories);
 
 router.get("/count", getSubCategoryCount);
 
-router.get("/count/:productCategory", getSubCategoryCountByCategory);
+router.get("/count/product-categories", getSubCategoryCountByCategory);
 // ------------------ Delete -----------------------
 router.delete("/:id", deleteSubCategory);
 

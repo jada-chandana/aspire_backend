@@ -115,25 +115,31 @@ export const getSubCategoryCount = (req, res) => {
   }
 };
 
+
 export const getSubCategoryCountByCategory = (req, res) => {
   try {
-    const { productCategory } = req.params;
+    const sql = "SELECT COUNT(*) AS total FROM product_categories";
 
-    const sql =
-      "SELECT COUNT(*) AS total FROM subcategories WHERE productCategory = ?";
-
-    db.query(sql, [productCategory], (err, result) => {
+    db.query(sql, (err, result) => {
       if (err) {
-        return res.status(500).json({ success: false, message: "DB Error", err });
+        console.error("Count Error:", err);
+        return res.status(500).json({
+          success: false,
+          message: "Database error",
+        });
       }
 
-      res.status(200).json({
+      return res.status(200).json({
         success: true,
         total: result[0].total,
       });
     });
   } catch (error) {
-    res.status(500).json({ success: false, message: "Server error", error });
+    console.error("Server Error:", error);
+    return res.status(500).json({
+      success: false,
+      message: "Server error",
+    });
   }
 };
 
