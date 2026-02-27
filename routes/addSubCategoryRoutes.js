@@ -6,6 +6,8 @@ import {
   updateSubCategory,
   deleteSubCategory,
   uploadEditorImage,
+  getSubCategoryCount,
+  getSubCategoryCountByCategory,
 } from "../controllers/addSubCategoryController.js";
 
 const router = express.Router();
@@ -27,7 +29,9 @@ router.get("/", getSubCategories);
 
 // ------------------ Update ------------------
 
+router.get("/count", getSubCategoryCount);
 
+router.get("/count/:productCategory", getSubCategoryCountByCategory);
 // ------------------ Delete -----------------------
 router.delete("/:id", deleteSubCategory);
 

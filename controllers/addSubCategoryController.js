@@ -88,6 +88,54 @@ export const addSubCategory = (req, res) => {
   }
 };
 
+export const getSubCategoryCount = (req, res) => {
+  try {
+    const sql = "SELECT COUNT(*) AS total FROM subcategories";
+
+    db.query(sql, (err, result) => {
+      if (err) {
+        return res.status(500).json({
+          success: false,
+          message: "Database error",
+          error: err,
+        });
+      }
+
+      res.status(200).json({
+        success: true,
+        total: result[0].total,
+      });
+    });
+  } catch (error) {
+    res.status(500).json({
+      success: false,
+      message: "Server error",
+      error,
+    });
+  }
+};
+
+export const getSubCategoryCountByCategory = (req, res) => {
+  try {
+    const { productCategory } = req.params;
+
+    const sql =
+      "SELECT COUNT(*) AS total FROM subcategories WHERE productCategory = ?";
+
+    db.query(sql, [productCategory], (err, result) => {
+      if (err) {
+        return res.status(500).json({ success: false, message: "DB Error", err });
+      }
+
+      res.status(200).json({
+        success: true,
+        total: result[0].total,
+      });
+    });
+  } catch (error) {
+    res.status(500).json({ success: false, message: "Server error", error });
+  }
+};
 
 
 //  Get all subcategories
