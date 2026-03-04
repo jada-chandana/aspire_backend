@@ -393,15 +393,26 @@ export const forgotPasswordWeb = async (req, res) => {
     // Create reset link (LIVE DOMAIN)
     const resetLink = `https://www.aspirebrand.store/reset-password/${resetToken}`;
    
-
+console.log("EMAIL_USER:", process.env.EMAIL_USER);
+console.log("EMAIL_PASS:", process.env.EMAIL_PASS);
     // Email transporter
     const transporter = nodemailer.createTransport({
-      service: "gmail",
-      auth: {
-        user: process.env.EMAIL_USER,
-        pass: process.env.EMAIL_PASS,
-      },
-    });
+  host: "smtp.hostinger.com",
+  port: 465,
+  secure: true, // MUST be true for 465
+  auth: {
+    user: process.env.EMAIL_USER,
+    pass: process.env.EMAIL_PASS,
+  },
+});
+
+transporter.verify((error, success) => {
+  if (error) {
+    console.log("SMTP ERROR:", error);
+  } else {
+    console.log("SMTP READY");
+  }
+});
 
     await transporter.sendMail({
       from: process.env.EMAIL_USER,
