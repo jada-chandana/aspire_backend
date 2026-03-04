@@ -324,3 +324,93 @@ export const uploadEditorImage = (req, res) => {
   if (!req.file) return res.status(400).json({ message: "No image uploaded" });
   res.json({ default: `/uploads/${req.file.filename}` });
 };
+
+
+
+//  Save Product Overview
+export const saveProductOverview = (req, res) => {
+  const { productId, description } = req.body;
+
+  console.log("📦 Product ID:", productId);
+  console.log("📝 Description:", description);
+
+  if (!productId || !description) {
+    return res.status(400).json({
+      message: "Product ID and Description are required",
+    });
+  }
+
+  //  Check if already exists
+  db.query(
+    "SELECT id FROM product_overview WHERE product_id = ?",
+    [productId],
+    (err, rows) => {
+      if (err) return res.status(500).json({ message: "DB error", err });
+
+      //  If record exists → UPDATE
+      if (rows.length > 0) {
+        db.query(
+          "UPDATE product_overview SET description = ? WHERE product_id = ?",
+          [description, productId],
+          (err) => {
+            if (err)
+              return res.status(500).json({ message: "DB error", err });
+
+            console.log("✅ Product overview updated");
+
+            return res.json({
+              message: "Product overview updated successfully",
+            });
+          }
+        );
+      } 
+      //  If not exists → INSERT
+      else {
+        db.query(
+          "INSERT INTO product_overview (product_id, description) VALUES (?, ?)",
+          [productId, description],
+          (err, result) => {
+            if (err)
+              return res.status(500).json({ message: "DB error", err });
+
+            console.log("✅ Product overview inserted:", result.insertId);
+
+            return res.status(201).json({
+              message: "Product overview saved successfully",
+              insertId: result.insertId,
+            });
+          }
+        );
+      }
+    }
+  );
+};
+
+//  Get Product Overview
+export const getProductOverview = (req, res) => {
+  const { productId } = req.params;
+
+  console.log("📦 Fetching Product ID:", productId);
+
+  db.query(
+    "SELECT * FROM product_overview WHERE product_id = ?",
+    [productId],
+    (err, rows) => {
+      if (err) {
+        console.error("❌ DB Error:", err);
+        return res.status(500).json({ message: "DB error", err });
+      }
+
+      if (rows.length === 0) {
+        console.log("⚠ No overview found");
+        return res.status(404).json({
+          message: "No product overview found",
+        });
+      }
+
+      console.log("✅ Product overview fetched:", rows[0]);
+
+      res.json(rows[0]);
+    }
+  );
+};

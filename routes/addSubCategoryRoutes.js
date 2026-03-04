@@ -8,6 +8,8 @@ import {
   uploadEditorImage,
   getSubCategoryCount,
   getSubCategoryCountByCategory,
+  saveProductOverview,
+  getProductOverview,
 } from "../controllers/addSubCategoryController.js";
 
 const router = express.Router();
@@ -34,6 +36,11 @@ router.get("/count", getSubCategoryCount);
 router.get("/count/product-categories", getSubCategoryCountByCategory);
 // ------------------ Delete -----------------------
 router.delete("/:id", deleteSubCategory);
+
+// POST API
+router.post("/products/overview", saveProductOverview);
+router.get("/products/overview/:productId", getProductOverview);
+
 
 // ------------------ CKEditor image ------------------
 router.post("/upload-image", upload.single("upload"), uploadEditorImage);
