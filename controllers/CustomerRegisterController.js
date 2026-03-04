@@ -6,6 +6,8 @@ import path from "path";
 import fs from "fs";
 import db from "../db.js";
 import admin from "../utils/firebaseAdmin.js";
+import crypto from "crypto";
+import nodemailer from "nodemailer";
 
 dotenv.config();
 
@@ -353,4 +355,97 @@ export const googleLogin = async (req, res) => {
     console.error("Google login error:", error);
     res.status(401).json({ success: false, message: "Invalid Google token" });
   }
+};
+
+
+
+
+
+
+export const forgotPasswordWeb = async (req, res) => {
+  const { email } = req.body;
+
+  if (!email) {
+    return res.status(400).json({ success: false, message: "Email is required" });
+  }
+
+  db.query("SELECT * FROM customers WHERE email = ?", [email], async (err, users) => {
+    if (err) return res.status(500).json({ success: false, message: "Database error" });
+
+    if (!users.length) {
+      return res.status(404).json({ success: false, message: "User not found" });
+    }
+
+    const user = users[0];
+
+    // Generate token
+    const resetToken = crypto.randomBytes(32).toString("hex");
+
+    // Expiry 1 hour
+    const expiry = new Date(Date.now() + 60 * 60 * 1000);
+
+    // Save token in DB
+    db.query(
+      "UPDATE customers SET reset_token = ?, reset_token_expiry = ? WHERE id = ?",
+      [resetToken, expiry, user.id]
+    );
+
+    // Create reset link (LIVE DOMAIN)
+    const resetLink = `https://www.aspirebrand.store/reset-password/${resetToken}`;
+   
+
+    // Email transporter
+    const transporter = nodemailer.createTransport({
+      service: "gmail",
+      auth: {
+        user: process.env.EMAIL_USER,
+        pass: process.env.EMAIL_PASS,
+      },
+    });
+
+    await transporter.sendMail({
+      from: process.env.EMAIL_USER,
+      to: email,
+      subject: "Reset Your Password - Aspire Brand Store",
+      html: `
+        <h2>Password Reset Request</h2>
+        <p>Click below to reset your password:</p>
+        <a href="${resetLink}" style="color:blue;">Reset Password</a>
+        <p>This link expires in 1 hour.</p>
+      `,
+    });
+
+    res.json({ success: true, message: "Reset link sent to your email" });
+  });
+};
+
+
+export const resetPasswordWeb = async (req, res) => {
+  const { token } = req.params;
+  const { newPassword } = req.body;
+
+  if (!newPassword) {
+    return res.status(400).json({ success: false, message: "New password required" });
+  }
+
+  db.query(
+    "SELECT * FROM customers WHERE reset_token = ? AND reset_token_expiry > NOW()",
+    [token],
+    async (err, users) => {
+      if (err) return res.status(500).json({ success: false, message: "Database error" });
+
+      if (!users.length) {
+        return res.status(400).json({ success: false, message: "Invalid or expired token" });
+      }
+
+      const hashedPassword = await bcrypt.hash(newPassword, 10);
+
+      db.query(
+        "UPDATE customers SET password = ?, reset_token = NULL, reset_token_expiry = NULL WHERE id = ?",
+        [hashedPassword, users[0].id]
+      );
+
+      res.json({ success: true, message: "Password reset successful" });
+    }
+  );
 };

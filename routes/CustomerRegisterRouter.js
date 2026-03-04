@@ -8,6 +8,8 @@ import {
   updatePassword,
   forgotPassword,
   googleLogin,
+  forgotPasswordWeb,
+  resetPasswordWeb,
 } from "../controllers/CustomerRegisterController.js";
 import { verifyToken } from "../middleware/authMiddleware.js";
 
@@ -19,7 +21,9 @@ router.post("/login", loginUser);
 router.get("/profile", verifyToken, getUserProfile);
 router.put("/profile", verifyToken, uploadProfile.single("profile"), updateUserProfile);
 router.put("/update-password", verifyToken, updatePassword);
-router.post("/forgot-password", forgotPassword);
+// router.post("/forgot-password", forgotPassword);
 router.post("/google-login", googleLogin);
+router.post("/forgot-password", forgotPasswordWeb);
+router.post("/reset-password/:token", resetPasswordWeb);
 
 export default router;
