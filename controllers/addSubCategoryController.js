@@ -329,6 +329,9 @@ export const uploadEditorImage = (req, res) => {
 
 //  Save Product Overview
 export const saveProductOverview = (req, res) => {
+
+  console.log("🔥 FULL BODY:", req.body);
+
   const { productId, description } = req.body;
 
   console.log("📦 Product ID:", productId);
@@ -340,38 +343,42 @@ export const saveProductOverview = (req, res) => {
     });
   }
 
-  //  Check if already exists
   db.query(
     "SELECT id FROM product_overview WHERE product_id = ?",
     [productId],
     (err, rows) => {
-      if (err) return res.status(500).json({ message: "DB error", err });
 
-      //  If record exists → UPDATE
+      if (err) {
+        console.log("❌ DB Select Error:", err);
+        return res.status(500).json({ message: "DB error" });
+      }
+
       if (rows.length > 0) {
         db.query(
           "UPDATE product_overview SET description = ? WHERE product_id = ?",
           [description, productId],
           (err) => {
-            if (err)
-              return res.status(500).json({ message: "DB error", err });
+            if (err) {
+              console.log("❌ DB Update Error:", err);
+              return res.status(500).json({ message: "DB error" });
+            }
 
             console.log("✅ Product overview updated");
-
             return res.json({
               message: "Product overview updated successfully",
             });
           }
         );
-      } 
-      //  If not exists → INSERT
-      else {
+      } else {
         db.query(
           "INSERT INTO product_overview (product_id, description) VALUES (?, ?)",
           [productId, description],
           (err, result) => {
-            if (err)
-              return res.status(500).json({ message: "DB error", err });
+
+            if (err) {
+              console.log("❌ DB Insert Error:", err);
+              return res.status(500).json({ message: "DB error" });
+            }
 
             console.log("✅ Product overview inserted:", result.insertId);
 
