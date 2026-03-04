@@ -345,7 +345,7 @@ export const saveProductOverview = (req, res) => {
 
   db.query(
     "SELECT id FROM product_overview WHERE product_id = ?",
-    [productId],
+    [productId],   // ✅ use productId
     (err, rows) => {
 
       if (err) {
@@ -356,7 +356,7 @@ export const saveProductOverview = (req, res) => {
       if (rows.length > 0) {
         db.query(
           "UPDATE product_overview SET description = ? WHERE product_id = ?",
-          [description, productId],
+          [description, productId],  // ✅ use productId
           (err) => {
             if (err) {
               console.log("❌ DB Update Error:", err);
@@ -372,7 +372,7 @@ export const saveProductOverview = (req, res) => {
       } else {
         db.query(
           "INSERT INTO product_overview (product_id, description) VALUES (?, ?)",
-          [productId, description],
+          [productId, description],   // ✅ use productId
           (err, result) => {
 
             if (err) {
