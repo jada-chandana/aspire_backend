@@ -7,6 +7,7 @@ import {
   updateOrderStatus,
   updateItemStatus,
   getMyOrders,
+  confirmOrderAndCreateShipment,
 } from "../controllers/orderController.js";
 import { verifyToken } from "../middleware/authMiddleware.js";
 
@@ -23,5 +24,6 @@ router.get("/:id", getOrderById);
 // UPDATE
 router.put("/:id/status", updateOrderStatus);
 router.put("/:orderId/items/:itemId/status", updateItemStatus);
+router.put("/confirm/:id", confirmOrderAndCreateShipment);
 
 export default router;
