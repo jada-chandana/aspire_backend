@@ -508,7 +508,7 @@ export const confirmOrderAndCreateShipment = async (req, res) => {
        shipment_id=?
    WHERE id=?`,
   [
-    shipment.waybill || "",
+    shipment.refnum|| "",
     orderId
   ]
 );
